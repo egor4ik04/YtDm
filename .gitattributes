@@ -1,0 +1,30 @@
+# .gitattributes — нормализация text-файлов кроссплатформенного .NET-проекта.
+#
+# Кодировка: Git нативно хранит все text-файлы в репозитории в UTF-8 (без
+# транкодации), поэтому русские строки в .cs/.axaml/.md остаются UTF-8.
+# Переносы строк: в индексе/репозитории всегда LF; при checkout — нативные
+# для платформы (Windows → CRLF, Linux → LF). Это исключает смешение CRLF/LF.
+
+# Все text-файлы: автоопределение + нормализация переводов строк в LF в репозитории
+* text=auto
+
+# Явно text (UTF-8): исходники, проекты, конфиги, документация
+*.cs      text
+*.axaml   text
+*.csproj  text
+*.props   text
+*.targets text
+*.slnx    text
+*.json    text
+*.yml     text
+*.md      text
+*.xml     text
+*.resx    text
+*.config  text
+
+# Бинарники (иконки/изображения — будущая идея #14): переводы строк не трогать
+*.png     binary
+*.ico     binary
+*.jpg     binary
+*.jpeg    binary
+*.webp    binary
