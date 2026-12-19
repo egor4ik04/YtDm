@@ -1,0 +1,6 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/YtDm.App/YtDm.App.csproj" />
+    <Project Path="src/YtDm.Core/YtDm.Core.csproj" />
+  </Folder>
+</Solution>

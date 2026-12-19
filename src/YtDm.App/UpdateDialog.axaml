@@ -1,0 +1,17 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="YtDm.App.UpdateDialog"
+        Title="YtDm — обновление" Width="520" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner" CanResize="False" ShowInTaskbar="False">
+    <StackPanel Margin="20" Spacing="14">
+        <TextBlock x:Name="StatusText" TextWrapping="Wrap"/>
+        <ProgressBar x:Name="DownloadProgress" Maximum="100" IsVisible="False"/>
+        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+            <Button x:Name="DownloadButton" Content="Скачать" MinWidth="100"
+                    Click="OnDownloadClick"/>
+            <Button x:Name="ApplyButton" Content="Обновить и перезапустить" MinWidth="100"
+                    IsEnabled="False" Click="OnApplyClick"/>
+            <Button Content="Позже" IsCancel="True" MinWidth="90" Click="OnCloseClick"/>
+        </StackPanel>
+    </StackPanel>
+</Window>

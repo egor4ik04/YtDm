@@ -1,0 +1,10 @@
+# .NET
+bin/
+obj/
+*.user
+.vs/
+
+# Вывод сборки и локальный vpk (publish / Releases создаются при сборке и pack)
+publish/
+Releases/
+*.nupkg

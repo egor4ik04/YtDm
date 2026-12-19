@@ -1,0 +1,113 @@
+﻿<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="YtDm.App.MainWindow"
+        Title="YtDm" Width="920" Height="700" MinWidth="720" MinHeight="520"
+        WindowStartupLocation="CenterScreen">
+    <Grid Margin="16" RowDefinitions="Auto,Auto,Auto,*,Auto">
+
+        <!-- Действие -->
+        <Grid Grid.Row="0" ColumnDefinitions="Auto,*" Margin="0,0,0,8">
+            <TextBlock Text="Действие:" VerticalAlignment="Center" Width="150"/>
+            <ComboBox x:Name="ModeBox" Grid.Column="1" HorizontalAlignment="Stretch"
+                      SelectionChanged="OnModeChanged"/>
+        </Grid>
+
+        <!-- Ссылка -->
+        <Grid x:Name="UrlRow" Grid.Row="1" ColumnDefinitions="Auto,*" Margin="0,0,0,8">
+            <TextBlock Text="Ссылка:" VerticalAlignment="Center" Width="150"/>
+            <TextBox x:Name="UrlBox" Grid.Column="1" PlaceholderText="Вставь ссылку на видео"/>
+        </Grid>
+
+        <!-- Параметры (видимость строк управляет код бэкенда) -->
+        <StackPanel Grid.Row="2" Margin="0,0,0,8" Spacing="6">
+            <Grid x:Name="QualityRow" ColumnDefinitions="Auto,*" IsVisible="False">
+                <TextBlock Text="Качество:" VerticalAlignment="Center" Width="150"/>
+                <ComboBox x:Name="QualityBox" Grid.Column="1" HorizontalAlignment="Stretch"
+                          SelectedIndex="0">
+                    <ComboBoxItem Content="Максимальное доступное"/>
+                    <ComboBoxItem Content="До 2160p (4K)"/>
+                    <ComboBoxItem Content="До 1440p (2K)"/>
+                    <ComboBoxItem Content="До 1080p (Full HD)"/>
+                    <ComboBoxItem Content="До 720p (HD)"/>
+                    <ComboBoxItem Content="До 480p"/>
+                    <ComboBoxItem Content="До 360p"/>
+                </ComboBox>
+            </Grid>
+            <Grid x:Name="ContainerRow" ColumnDefinitions="Auto,*" IsVisible="False">
+                <TextBlock Text="Контейнер видео:" VerticalAlignment="Center" Width="150"/>
+                <ComboBox x:Name="ContainerBox" Grid.Column="1" HorizontalAlignment="Stretch"
+                          SelectedIndex="0">
+                    <ComboBoxItem Content="Как есть"/>
+                    <ComboBoxItem Content="MP4"/>
+                    <ComboBoxItem Content="MKV"/>
+                    <ComboBoxItem Content="WEBM"/>
+                </ComboBox>
+            </Grid>
+            <Grid x:Name="AudioRow" ColumnDefinitions="Auto,*" IsVisible="False">
+                <TextBlock Text="Формат аудио:" VerticalAlignment="Center" Width="150"/>
+                <ComboBox x:Name="AudioBox" Grid.Column="1" HorizontalAlignment="Stretch"
+                          SelectedIndex="0">
+                    <ComboBoxItem Content="Как есть (без перекодирования)"/>
+                    <ComboBoxItem Content="MP3"/>
+                    <ComboBoxItem Content="M4A"/>
+                    <ComboBoxItem Content="WAV"/>
+                    <ComboBoxItem Content="FLAC"/>
+                    <ComboBoxItem Content="OPUS"/>
+                </ComboBox>
+            </Grid>
+            <Grid x:Name="ThumbRow" ColumnDefinitions="Auto,*" IsVisible="False">
+                <TextBlock Text="Формат превью:" VerticalAlignment="Center" Width="150"/>
+                <ComboBox x:Name="ThumbBox" Grid.Column="1" HorizontalAlignment="Stretch"
+                          SelectedIndex="0">
+                    <ComboBoxItem Content="Как есть (без конвертации)"/>
+                    <ComboBoxItem Content="JPG"/>
+                    <ComboBoxItem Content="PNG"/>
+                    <ComboBoxItem Content="WEBP"/>
+                </ComboBox>
+            </Grid>
+            <Grid x:Name="SubsKindRow" ColumnDefinitions="Auto,*" IsVisible="False">
+                <TextBlock Text="Тип субтитров:" VerticalAlignment="Center" Width="150"/>
+                <ComboBox x:Name="SubsKindBox" Grid.Column="1" HorizontalAlignment="Stretch"
+                          SelectedIndex="0">
+                    <ComboBoxItem Content="Обычные"/>
+                    <ComboBoxItem Content="Автоматические"/>
+                    <ComboBoxItem Content="Оба типа"/>
+                </ComboBox>
+            </Grid>
+            <Grid x:Name="SubsLangRow" ColumnDefinitions="Auto,*" IsVisible="False">
+                <TextBlock Text="Языки субтитров:" VerticalAlignment="Center" Width="150"/>
+                <TextBox x:Name="SubsLangBox" Grid.Column="1" PlaceholderText="ru,en"/>
+            </Grid>
+            <Grid x:Name="SubFormatRow" ColumnDefinitions="Auto,*" IsVisible="False">
+                <TextBlock Text="Формат субтитров:" VerticalAlignment="Center" Width="150"/>
+                <ComboBox x:Name="SubFormatBox" Grid.Column="1" HorizontalAlignment="Stretch"
+                          SelectedIndex="3">
+                    <ComboBoxItem Content="SRT"/>
+                    <ComboBoxItem Content="VTT"/>
+                    <ComboBoxItem Content="TTML"/>
+                    <ComboBoxItem Content="Best (что лучше доступно)"/>
+                </ComboBox>
+            </Grid>
+        </StackPanel>
+
+        <!-- Вывод yt-dlp + прогресс -->
+        <Grid Grid.Row="3" RowDefinitions="*,Auto">
+            <TextBox x:Name="OutputBox" Grid.Row="0" IsReadOnly="True" AcceptsReturn="True"
+                     FontFamily="Cascadia Mono, Consolas, DejaVu Sans Mono, monospace"
+                     FontSize="12" TextWrapping="NoWrap"
+                     TextChanged="OnOutputTextChanged"/>
+            <ProgressBar x:Name="ProgressBar" Grid.Row="1" Maximum="100" Margin="0,8,0,0"/>
+        </Grid>
+
+        <!-- Кнопки -->
+        <StackPanel Grid.Row="4" Orientation="Horizontal" Spacing="8"
+                    Margin="0,12,0,0" HorizontalAlignment="Right">
+            <Button x:Name="StartButton" Classes="accent" Content="Скачать" MinWidth="130"
+                    Click="OnStartClick"/>
+            <Button x:Name="CancelButton" Content="Отмена" IsEnabled="False" Click="OnCancelClick"/>
+            <Button x:Name="OpenFolderButton" Content="Открыть папку загрузок"
+                    Click="OnOpenFolderClick"/>
+            <Button x:Name="SettingsButton" Content="Настройки" Click="OnSettingsClick"/>
+        </StackPanel>
+    </Grid>
+</Window>

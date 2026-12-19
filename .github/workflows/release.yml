@@ -1,0 +1,86 @@
+name: Release
+
+# Публикация релиза YtDm в GitHub Releases.
+# Запуск: push тега вида v1.2.3 (версия приложения = имя тега без префикса v).
+# Два джоба идут ПОСЛЕДОВАТЕЛЬНО (windows → linux), чтобы наwin и linux-файлы
+# гарантированно попали в ОДИН релиз с общим тегом: второй джоб доливает
+# свои assets через `vpk upload --merge` (параллельная гонка за создание
+# релиза невозможна).
+#
+# Версия vpk (ниже) должна совпадать с версией пакета Velopack
+# в src/YtDm.App/YtDm.App.csproj.
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build-windows:
+    name: Сборка Windows (win-x64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Publish
+        run: dotnet publish src/YtDm.App/YtDm.App.csproj -c Release -r win-x64 --self-contained true -o publish
+
+      - name: Install vpk
+        run: dotnet tool install -g vpk --version 1.2.161
+
+      # Прошлый релиз нужен только для дельта-пакетов (экономия трафика).
+      # При первом релизе (релизов ещё нет) vpk download завершается ошибкой —
+      # шаг безопасно пропускается, pack сам сгенерирует releases.win.json.
+      - name: Download previous release (deltas)
+        continue-on-error: true
+        run: vpk download github --repoUrl "https://github.com/${{ github.repository }}" --channel win --token "${{ secrets.GITHUB_TOKEN }}"
+
+      - name: Pack
+        run: vpk pack -u ytdm -v "${GITHUB_REF_NAME#v}" -p publish -o Releases --channel win --runtime win-x64
+
+      - name: Upload
+        run: vpk upload github -o Releases --repoUrl "https://github.com/${{ github.repository }}" --token "${{ secrets.GITHUB_TOKEN }}" --channel win --publish --merge --tag "$GITHUB_REF_NAME" --releaseName "YtDm ${GITHUB_REF_NAME#v}"
+
+  build-linux:
+    name: Сборка Linux (linux-x64)
+    needs: build-windows
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Publish
+        run: dotnet publish src/YtDm.App/YtDm.App.csproj -c Release -r linux-x64 --self-contained true -o publish
+
+      - name: Install vpk
+        run: dotnet tool install -g vpk --version 1.2.161
+
+      - name: Download previous release (deltas)
+        continue-on-error: true
+        run: vpk download github --repoUrl "https://github.com/${{ github.repository }}" --channel linux --token "${{ secrets.GITHUB_TOKEN }}"
+
+      - name: Pack
+        run: vpk pack -u ytdm -v "${GITHUB_REF_NAME#v}" -p publish -o Releases --channel linux --runtime linux-x64
+
+      # Релиз уже создан windows-джобом — --merge доливает linux-файлы
+      # (AppImage, nupkg, releases.linux.json) в существующий релиз.
+      - name: Upload
+        run: vpk upload github -o Releases --repoUrl "https://github.com/${{ github.repository }}" --token "${{ secrets.GITHUB_TOKEN }}" --channel linux --publish --merge --tag "$GITHUB_REF_NAME" --releaseName "YtDm ${GITHUB_REF_NAME#v}"

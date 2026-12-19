@@ -1,0 +1,32 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <!-- Имя файла приложения — YtDm.exe (решение 18.12.2026); пространство имён
+         и XAML-классы остаются YtDm.App. -->
+    <AssemblyName>YtDm</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- AVLN3001: окна SettingsWindow/MessageDialog создаются из кода с параметрами,
+         публичный конструктор без параметров им не нужен — подавляем предупреждение. -->
+    <NoWarn>$(NoWarn);AVLN3001</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Themes.Fluent2" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.2" />
+    <!-- Автообновления (Этап 4): VelopackApp в Program.Main + UpdateManager
+         с фидом GitHub Releases. Версия vpk в CI должна совпадать. -->
+    <PackageReference Include="Velopack" Version="1.2.161" />
+    <PackageReference Include="AvaloniaUI.DiagnosticsSupport" Version="2.2.3">
+      <IncludeAssets Condition="'$(Configuration)' != 'Debug'">None</IncludeAssets>
+      <PrivateAssets Condition="'$(Configuration)' != 'Debug'">All</PrivateAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\YtDm.Core\YtDm.Core.csproj" />
+  </ItemGroup>
+</Project>
