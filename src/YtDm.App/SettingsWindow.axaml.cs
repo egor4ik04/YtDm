@@ -1,21 +1,35 @@
 using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.Layout;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using Velopack;
 using YtDm.Core;
 
 namespace YtDm.App;
 
 /// <summary>
-/// Окно настроек: папка загрузок, языки субтитров и проверка обновлений
-/// (кнопка + строка «Последняя проверка» с результатом, включая ошибки —
-/// чтобы сбой проверки был виден, а не проглочен молча).
+/// Окно настроек: папка загрузок, языки субтитров, обновления (тумблер
+/// автопроверки при запуске, ручная проверка + строка «Последняя проверка» с
+/// результатом, включая ошибки — чтобы сбой проверки был виден, а не проглочен
+/// молча; кнопка перехода в репозиторий) и инструменты (версии, кнопки
+/// обновления каждого инструмента и общая, тумблер автообновления yt-dlp).
 /// </summary>
 public partial class SettingsWindow : Window
 {
     private readonly AppSettings _settings;
     private readonly UpdateManager? _updates;
+
+    // Кнопки отдельных инструментов (строятся динамически) — чтобы блокировать
+    // их на время любой установки.
+    private readonly List<Button> _toolButtons = [];
+
+    private CancellationTokenSource? _toolsCts;
 
     public SettingsWindow(AppSettings settings, UpdateManager? updates)
     {
@@ -25,7 +39,15 @@ public partial class SettingsWindow : Window
         FolderBox.Text = _settings.DownloadsFolder ?? "";
         SubLangsBox.Text = _settings.SubLangs;
         LastCheckText.Text = FormatLastCheck();
+        AutoCheckToggle.IsChecked = _settings.AutoCheckUpdates;
+        AutoUpdateYtDlpToggle.IsChecked = _settings.AutoUpdateYtDlp;
+
+        Loaded += async (_, _) => await LoadToolsAsync();
+        // Закрытие окна (в т.ч. крестиком) отменяет идущее скачивание инструментов.
+        Closed += (_, _) => _toolsCts?.Cancel();
     }
+
+    // ---- Обновления ----
 
     private string FormatLastCheck(string? result = null)
     {
@@ -69,6 +91,128 @@ public partial class SettingsWindow : Window
         }
     }
 
+    /// <summary>Открывает страницу репозитория в браузере по умолчанию.</summary>
+    private async void OnRepoClick(object? sender, RoutedEventArgs e)
+    {
+        var launcher = TopLevel.GetTopLevel(this)?.Launcher;
+        if (launcher is not null)
+        {
+            await launcher.LaunchUriAsync(new Uri(MainWindow.RepositoryUrl));
+        }
+    }
+
+    // ---- Инструменты ----
+
+    /// <summary>Строки инструментов: версия либо «не установлен» + кнопка каждого инструмента.</summary>
+    private async Task LoadToolsAsync()
+    {
+        var statuses = await ToolStatuses.ReadAllAsync();
+        ToolsPanel.Children.Clear();
+        _toolButtons.Clear();
+
+        foreach (var status in statuses)
+        {
+            var row = new Grid
+            {
+                ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+                Margin = new Thickness(0, 2, 0, 2),
+            };
+
+            var text = new TextBlock
+            {
+                Text = status.Installed
+                    ? $"{status.Name}: {status.Version ?? "версия неизвестна"}"
+                    : $"{status.Name}: не установлен",
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+
+            var button = new Button
+            {
+                Content = status.Installed ? "Обновить" : "Скачать",
+                MinWidth = 100,
+                HorizontalAlignment = HorizontalAlignment.Right,
+            };
+            var name = status.Name;
+            button.Click += (_, _) => _ = InstallToolsAsync(name);
+
+            Grid.SetColumn(text, 0);
+            Grid.SetColumn(button, 1);
+            row.Children.Add(text);
+            row.Children.Add(button);
+            ToolsPanel.Children.Add(row);
+            _toolButtons.Add(button);
+        }
+    }
+
+    private async void OnUpdateAllToolsClick(object? sender, RoutedEventArgs e)
+        => await InstallToolsAsync(name: null);
+
+    /// <summary>
+    /// Устанавливает/обновляет инструменты с прогрессом: <paramref name="name"/>
+    /// — null для всех (ffmpeg пропускается, если уже установлен), иначе — один.
+    /// </summary>
+    private async Task InstallToolsAsync(string? name)
+    {
+        _toolsCts = new CancellationTokenSource();
+        SetToolsBusy(true);
+        ToolsProgress.IsVisible = true;
+        ToolsProgress.Value = 0;
+
+        try
+        {
+            if (name is null)
+            {
+                await ToolInstaller.InstallAllAsync(progress => Dispatcher.UIThread.Post(() =>
+                {
+                    ToolsStatusText.Text =
+                        $"{progress.Stage} — {progress.Percent:F0}% " +
+                        $"(шаг {progress.StepIndex}/{progress.StepCount})";
+                    ToolsProgress.Value =
+                        (progress.StepIndex - 1 + progress.Percent / 100) / progress.StepCount * 100;
+                }), _toolsCts.Token);
+            }
+            else
+            {
+                await ToolInstaller.InstallAsync(name, progress => Dispatcher.UIThread.Post(() =>
+                {
+                    ToolsStatusText.Text = $"{progress.Stage} — {progress.Percent:F0}%";
+                    ToolsProgress.Value = progress.Percent;
+                }), _toolsCts.Token);
+            }
+
+            ToolsStatusText.Text = name is null
+                ? "Инструменты установлены."
+                : $"{name} обновлён(а).";
+        }
+        catch (OperationCanceledException)
+        {
+            ToolsStatusText.Text = "Скачивание отменено.";
+        }
+        catch (Exception ex)
+        {
+            ToolsStatusText.Text = "Ошибка: " + ex.Message;
+        }
+        finally
+        {
+            ToolsProgress.IsVisible = false;
+            _toolsCts?.Dispose();
+            _toolsCts = null;
+            await LoadToolsAsync(); // обновляем версии
+            SetToolsBusy(false);
+        }
+    }
+
+    private void SetToolsBusy(bool busy)
+    {
+        UpdateAllToolsButton.IsEnabled = !busy;
+        foreach (var button in _toolButtons)
+        {
+            button.IsEnabled = !busy;
+        }
+    }
+
+    // ---- Папка, языки, сохранение ----
+
     private async void OnBrowseClick(object? sender, RoutedEventArgs e)
     {
         var storage = TopLevel.GetTopLevel(this)?.StorageProvider;
@@ -96,6 +240,9 @@ public partial class SettingsWindow : Window
 
         var langs = SubLangsBox.Text?.Trim() ?? "";
         _settings.SubLangs = langs.Length > 0 ? langs : "ru,en";
+
+        _settings.AutoCheckUpdates = AutoCheckToggle.IsChecked == true;
+        _settings.AutoUpdateYtDlp = AutoUpdateYtDlpToggle.IsChecked == true;
 
         SettingsStore.Save(_settings);
         Close(true);

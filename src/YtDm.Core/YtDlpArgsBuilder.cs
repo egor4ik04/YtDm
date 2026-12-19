@@ -54,6 +54,9 @@ public static class YtDlpArgsBuilder
 
             default:
                 args.Add("--newline");
+                // Безопасные для Windows имена файлов (IDEAS #9): недопустимые
+                // символы (например, «:» из названия видео) заменяются на «_».
+                args.Add("--windows-filenames");
                 break;
         }
 

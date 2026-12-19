@@ -43,8 +43,9 @@ public partial class MainWindow : Window
     private const int TrimmedOutputLines = 1000;
 
     // Лента автообновлений — GitHub Releases репозитория (публикует
-    // .github/workflows/release.yml по тегу v*).
-    private const string UpdateFeedUrl = "https://github.com/egor4ik04/YtDm";
+    // .github/workflows/release.yml по тегу v*). Та же ссылка — цель кнопки
+    // «Репозиторий» в окне настроек.
+    internal const string RepositoryUrl = "https://github.com/egor4ik04/YtDm";
 
     private AppSettings _settings;
     private DownloadService _service;
@@ -78,8 +79,9 @@ public partial class MainWindow : Window
 
         ModeBox.SelectedIndex = 0;
         SubsLangBox.Text = _settings.SubLangs;
+        ApplyRememberedSelections();
 
-        _updates = new UpdateManager(new GithubSource(UpdateFeedUrl, accessToken: null, prerelease: false));
+        _updates = new UpdateManager(new GithubSource(RepositoryUrl, accessToken: null, prerelease: false));
         Loaded += OnLoadedStartup;
     }
 
@@ -141,6 +143,9 @@ public partial class MainWindow : Window
             await ShowErrorAsync(ex.Message);
             return;
         }
+
+        // Запоминаем выбранные параметры для следующего запуска (IDEAS #6).
+        RememberSelections();
 
         _cts = new CancellationTokenSource();
         SetRunning(true);
@@ -249,6 +254,34 @@ public partial class MainWindow : Window
     /// <summary>Тип субтитров из комбобокса (порядок совпадает с <see cref="SubsKind"/>).</summary>
     private SubsKind SelectedSubsKind() => (SubsKind)SubsKindBox.SelectedIndex;
 
+    // ---- Запоминание параметров (IDEAS #6) ----
+
+    /// <summary>Восстанавливает последние выбранные параметры из настроек; индексы обрезаются под актуальное число элементов.</summary>
+    private void ApplyRememberedSelections()
+    {
+        QualityBox.SelectedIndex = ClampIndex(QualityBox, _settings.LastQualityIndex);
+        ContainerBox.SelectedIndex = ClampIndex(ContainerBox, _settings.LastContainerIndex);
+        AudioBox.SelectedIndex = ClampIndex(AudioBox, _settings.LastAudioIndex);
+        ThumbBox.SelectedIndex = ClampIndex(ThumbBox, _settings.LastThumbIndex);
+        SubsKindBox.SelectedIndex = ClampIndex(SubsKindBox, _settings.LastSubsKindIndex);
+        SubFormatBox.SelectedIndex = ClampIndex(SubFormatBox, _settings.LastSubFormatIndex);
+    }
+
+    /// <summary>Сохраняет текущие индексы комбобоксов в настройки.</summary>
+    private void RememberSelections()
+    {
+        _settings.LastQualityIndex = QualityBox.SelectedIndex;
+        _settings.LastContainerIndex = ContainerBox.SelectedIndex;
+        _settings.LastAudioIndex = AudioBox.SelectedIndex;
+        _settings.LastThumbIndex = ThumbBox.SelectedIndex;
+        _settings.LastSubsKindIndex = SubsKindBox.SelectedIndex;
+        _settings.LastSubFormatIndex = SubFormatBox.SelectedIndex;
+        SettingsStore.Save(_settings);
+    }
+
+    private static int ClampIndex(ComboBox box, int index) =>
+        Math.Clamp(index, 0, Math.Max(0, box.Items.Count - 1));
+
     // ---- Вывод и прогресс ----
 
     private void AppendLine(string line)
@@ -305,10 +338,11 @@ public partial class MainWindow : Window
         var saved = await dialog.ShowDialog<bool?>(this);
         if (saved == true)
         {
-            // Перечитываем настройки и подставляем языки в форму.
+            // Перечитываем настройки и подставляем значения в форму.
             _settings = SettingsStore.Load();
             _service = new DownloadService(_settings);
             SubsLangBox.Text = _settings.SubLangs;
+            ApplyRememberedSelections();
         }
     }
 
@@ -316,8 +350,10 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// Последовательность запуска: сначала проверка обновлений (только у
-    /// установленной через Velopack копии), затем проверка инструментов — если
-    /// не найдено, открывается диалог «Инструменты не найдены» со скачиванием.
+    /// установленной через Velopack копии и если тумблер включён), затем
+    /// проверка инструментов — если не найдено, открывается диалог
+    /// «Инструменты не найдены» со скачиванием. В конце — тихое автообновление
+    /// yt-dlp (не чаще раза в день), в фоне, окно не блокирует.
     /// </summary>
     private async void OnLoadedStartup(object? sender, EventArgs e)
     {
@@ -327,14 +363,59 @@ public partial class MainWindow : Window
         }
         _startupDone = true;
 
-        // 1. Автообновления — только если приложение установлено через Velopack.
-        if (_updates != null && _updates.IsInstalled)
+        // 1. Автообновления — только если приложение установлено через Velopack
+        //    и юзер не выключил автопроверку (ручная кнопка работает всегда).
+        if (_updates != null && _updates.IsInstalled && _settings.AutoCheckUpdates)
         {
             await CheckUpdatesAsync();
         }
 
         // 2. Bootstrap инструментов — если локатор не нашёл ничего.
         await ShowToolsDialogIfMissingAsync();
+
+        // 3. Тихое автообновление yt-dlp — в фоне, ошибки проглатываем.
+        _ = TryAutoUpdateYtDlpAsync();
+    }
+
+    /// <summary>
+    /// Тихое автообновление yt-dlp: не чаще раза в день, только если yt-dlp
+    /// управляется приложением (локатор нашёл его в каталоге инструментов
+    /// юзера) — чтобы не плодить копию поверх «своего» yt-dlp из PATH и не
+    /// пересекаться с bootstrap-диалогом. Ошибки молча игнорируем: обновление
+    /// — best effort (сети может не быть); результат виден в настройках.
+    /// </summary>
+    private async Task TryAutoUpdateYtDlpAsync()
+    {
+        try
+        {
+            if (!_settings.AutoUpdateYtDlp)
+            {
+                return;
+            }
+            if (_settings.LastYtDlpAutoUpdate is { } last && DateTime.Now - last < TimeSpan.FromDays(1))
+            {
+                return;
+            }
+
+            var location = YtDlpLocator.Locate();
+            if (location?.ToolsDirectory is null ||
+                !string.Equals(location.ToolsDirectory, AppPaths.ToolsDirectory, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            await ToolInstaller.InstallAsync("yt-dlp", _ => { }, CancellationToken.None);
+
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                _settings.LastYtDlpAutoUpdate = DateTime.Now;
+                SettingsStore.Save(_settings);
+            });
+        }
+        catch
+        {
+            // Намеренно пусто: автообновление yt-dlp — best effort.
+        }
     }
 
     /// <summary>

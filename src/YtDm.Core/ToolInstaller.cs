@@ -24,6 +24,9 @@ public sealed record ToolInstallProgress(string Stage, double Percent, int StepI
 /// </summary>
 public static class ToolInstaller
 {
+    /// <summary>Имена устанавливаемых инструментов (порядок — для кнопок в настройках).</summary>
+    public static readonly string[] AllTools = ["yt-dlp", "deno", "ffmpeg"];
+
     // Общий клиент (не пересоздаём на каждый запуск — экономим сокеты).
     private static readonly HttpClient Http = CreateHttp();
 
@@ -63,20 +66,19 @@ public static class ToolInstaller
         var urls = ResolveUrls();
         var ext = OperatingSystem.IsWindows() ? ".exe" : "";
 
-        // Шаги установки. ffmpeg — только если его ещё нет.
-        var steps = new List<(string Name, Func<Action<double>, CancellationToken, Task> Install)>
+        // Шаги установки: yt-dlp и deno всегда; ffmpeg — только если его ещё
+        // нет (чтобы не перекачивать ~90 МБ при повторном запуске).
+        var steps = new List<(string Name, Func<Action<double>, CancellationToken, Task> Install)>();
+        foreach (var name in new[] { "yt-dlp", "deno" })
         {
-            ("yt-dlp", (percent, ct) => InstallPlainAsync(
-                tools, Path.Combine(tools, "yt-dlp" + ext), urls.YtDlp, percent, ct)),
-            ("deno", (percent, ct) => InstallFromZipAsync(
-                Path.Combine(tools, "deno", "bin"), "deno" + ext, urls.Deno, percent, ct)),
-        };
-
-        var ffmpegBin = Path.Combine(tools, "ffmpeg", "bin");
-        if (!File.Exists(Path.Combine(ffmpegBin, "ffmpeg" + ext)))
+            if (BuildStep(name, tools, urls, ext, onlyIfMissing: false) is { } step)
+            {
+                steps.Add(step);
+            }
+        }
+        if (BuildStep("ffmpeg", tools, urls, ext, onlyIfMissing: true) is { } ffmpeg)
         {
-            steps.Add(("ffmpeg", (percent, ct) => InstallFfmpegAsync(
-                ffmpegBin, urls.Ffmpeg, ext, percent, ct)));
+            steps.Add(ffmpeg);
         }
 
         var count = steps.Count;
@@ -92,6 +94,54 @@ public static class ToolInstaller
                 filePercent => onProgress(new ToolInstallProgress(name, filePercent, index, count)),
                 cancellationToken);
         }
+    }
+
+    /// <summary>
+    /// Устанавливает или обновляет один инструмент (кнопки в окне настроек).
+    /// В отличие от <see cref="InstallAllAsync"/> ставится всегда, даже если
+    /// уже установлен: явное действие юзера — это обновление.
+    /// </summary>
+    /// <param name="name">Имя инструмента: yt-dlp / deno / ffmpeg.</param>
+    /// <param name="onProgress">Колбэк прогресса (фоновые потоки — GUI маршалится сам).</param>
+    /// <param name="cancellationToken">Отмена.</param>
+    /// <param name="toolsDirectory">Целевой каталог инструментов; по умолчанию — каталог юзера.</param>
+    /// <exception cref="YtDmException">Неизвестное имя инструмента либо сбой загрузки.</exception>
+    public static async Task InstallAsync(
+        string name,
+        Action<ToolInstallProgress> onProgress,
+        CancellationToken cancellationToken = default,
+        string? toolsDirectory = null)
+    {
+        var tools = toolsDirectory ?? AppPaths.ToolsDirectory;
+        Directory.CreateDirectory(tools);
+
+        var ext = OperatingSystem.IsWindows() ? ".exe" : "";
+        var step = BuildStep(name, tools, ResolveUrls(), ext, onlyIfMissing: false)
+            ?? throw new YtDmException($"Неизвестный инструмент: {name}.");
+
+        await step.Install(
+            percent => onProgress(new ToolInstallProgress(step.Name, percent, 1, 1)),
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Шаг установки одного инструмента; null — имя неизвестно либо инструмент
+    /// уже установлен, а <paramref name="onlyIfMissing"/> задан.
+    /// </summary>
+    private static (string Name, Func<Action<double>, CancellationToken, Task> Install)? BuildStep(
+        string name, string tools, ToolUrls urls, string ext, bool onlyIfMissing)
+    {
+        var ffmpegBin = Path.Combine(tools, "ffmpeg", "bin");
+        return name switch
+        {
+            "yt-dlp" => ("yt-dlp", (percent, ct) => InstallPlainAsync(
+                tools, Path.Combine(tools, "yt-dlp" + ext), urls.YtDlp, percent, ct)),
+            "deno" => ("deno", (percent, ct) => InstallFromZipAsync(
+                Path.Combine(tools, "deno", "bin"), "deno" + ext, urls.Deno, percent, ct)),
+            "ffmpeg" when !onlyIfMissing || !File.Exists(Path.Combine(ffmpegBin, "ffmpeg" + ext)) =>
+                ("ffmpeg", (percent, ct) => InstallFfmpegAsync(ffmpegBin, urls.Ffmpeg, ext, percent, ct)),
+            _ => null,
+        };
     }
 
     // ---- Источники (те же, что в setup.bat / setup.sh) ----

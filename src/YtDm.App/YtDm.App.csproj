@@ -8,7 +8,7 @@
     <!-- Версия приложения: в CI переопределяется из имени тега
          (-p:Version=${GITHUB_REF_NAME#v}); здесь — дефолт для dev-сборок.
          Показывается в заголовке главного окна. -->
-    <Version>0.1.2</Version>
+    <Version>0.1.3</Version>
     <Nullable>enable</Nullable>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- AVLN3001: окна SettingsWindow/MessageDialog создаются из кода с параметрами,
