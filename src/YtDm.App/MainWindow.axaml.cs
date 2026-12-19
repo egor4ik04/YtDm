@@ -1,4 +1,5 @@
 using System;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls;
@@ -55,12 +56,20 @@ public partial class MainWindow : Window
     private UpdateManager? _updates;
     private bool _updateCheckStarted;
 
+    /// <summary>Версия приложения из AssemblyInfo (в CI = имя тега без v).</summary>
+    private static string AppVersion =>
+        Assembly.GetEntryAssembly()?.GetName().Version?.ToString(3) ?? "?";
+
     public MainWindow()
     {
         _settings = SettingsStore.Load();
         _service = new DownloadService(_settings);
 
         InitializeComponent();
+
+        // Версия в заголовке — чтобы обновление было видно без «О программе»
+        // (CI проставляет версию из имени тега через -p:Version).
+        Title = $"YtDm {AppVersion}";
 
         foreach (var title in MenuTitles)
         {
