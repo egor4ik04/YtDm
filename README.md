@@ -41,28 +41,23 @@ chmod +x ytdm.AppImage
 AppImage переносимый и сам обновляется — работает на любом дистрибутиве
 (отдельные пакеты .deb/.rpm не собираются).
 
-## Нужен yt-dlp (и ffmpeg)
+## Инструменты: yt-dlp, ffmpeg, deno
 
-YtDm — оболочка над yt-dlp: сам движок в приложение **не входит**.
-Порядок поиска `yt-dlp`:
+YtDm — оболочка над yt-dlp: движок и вспомогательные инструменты скачиваются
+автоматически. При запуске, если инструменты не найдены, приложение откроет
+диалог **«Инструменты не найдены»** с кнопкой «Скачать инструменты»: yt-dlp
+(nightly), ffmpeg и deno загрузятся в каталог инструментов юзера:
 
-1. каталог инструментов юзера: `%AppData%\YtDm\tools\` (Windows) /
-   `~/.local/share/YtDm/tools/` (Linux);
-2. системный `PATH`.
+- Windows: `%AppData%\YtDm\tools\`;
+- Linux: `~/.local/share/YtDm/tools/`.
 
-**ffmpeg** нужен для склейки видео+аудио и перекодирования — его приложение
-берёт из того же каталога инструментов или из `PATH`.
+**ffmpeg** нужен для склейки видео+аудио и перекодирования, **deno** — для
+некоторых извлечений YouTube; приложение берёт их из того же каталога
+инструментов.
 
-Как установить:
-
-- **Windows**: `winget install --id yt-dlp.yt-dlp` и `winget install --id Gyan.FFmpeg`
-  (или scoop/choco), либо скачайте `yt-dlp.exe` и `ffmpeg.exe` из Releases
-  проектов [yt-dlp](https://github.com/yt-dlp/yt-dlp) /
-  [ffmpeg](https://github.com/BtbN/FFmpeg-Builds) и положите в
-  `%AppData%\YtDm\tools\`;
-- **Linux**: пакетный менеджер (`sudo apt install yt-dlp ffmpeg`,
-  `sudo pacman -S yt-dlp ffmpeg`, `sudo dnf install yt-dlp ffmpeg` — название
-  может отличаться) либо бинарники в `~/.local/share/YtDm/tools/`.
+Ручная установка тоже поддерживается — порядок поиска `yt-dlp`: каталог
+инструментов юзера → системный `PATH` (например, `winget install --id
+yt-dlp.yt-dlp` или `sudo pacman -S yt-dlp ffmpeg`).
 
 ## Пути и настройки
 

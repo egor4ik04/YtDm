@@ -1,0 +1,22 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="YtDm.App.ToolsDialog"
+        Title="YtDm — инструменты" Width="540" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner" CanResize="False" ShowInTaskbar="False">
+    <StackPanel Margin="20" Spacing="14">
+        <TextBlock TextWrapping="Wrap">
+            Для загрузки видео нужны инструменты: yt-dlp, ffmpeg и deno.
+            На этом компьютере они не найдены. Скачай их — приложение сохранит
+            их в свой каталог инструментов, и загрузки заработают.
+        </TextBlock>
+        <TextBlock x:Name="StatusText" TextWrapping="Wrap" IsVisible="False"/>
+        <ProgressBar x:Name="InstallProgress" Maximum="100" IsVisible="False"/>
+        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+            <Button x:Name="DownloadButton" Content="Скачать инструменты" MinWidth="100"
+                    Click="OnDownloadClick"/>
+            <Button x:Name="RecheckButton" Content="Перепроверить" MinWidth="100"
+                    Click="OnRecheckClick"/>
+            <Button Content="Закрыть" IsCancel="True" MinWidth="90" Click="OnCloseClick"/>
+        </StackPanel>
+    </StackPanel>
+</Window>

@@ -54,7 +54,7 @@ public partial class MainWindow : Window
     // Менеджер автообновлений (Velopack); проверка — только у установленной
     // копии (Setup.exe/AppImage), при отладке из bin IsInstalled == false.
     private UpdateManager? _updates;
-    private bool _updateCheckStarted;
+    private bool _startupDone;
 
     /// <summary>Версия приложения из AssemblyInfo (в CI = имя тега без v).</summary>
     private static string AppVersion =>
@@ -80,10 +80,7 @@ public partial class MainWindow : Window
         SubsLangBox.Text = _settings.SubLangs;
 
         _updates = new UpdateManager(new GithubSource(UpdateFeedUrl, accessToken: null, prerelease: false));
-        if (_updates.IsInstalled)
-        {
-            Loaded += OnLoadedCheckUpdates;
-        }
+        Loaded += OnLoadedStartup;
     }
 
     // ---- Выбор действия и видимость параметров ----
@@ -315,40 +312,73 @@ public partial class MainWindow : Window
         }
     }
 
-    // ---- Автообновления (Velopack) ----
+    // ---- Запуск: автообновления + bootstrap инструментов ----
 
     /// <summary>
-    /// Проверка обновлений после показа окна: если обновление уже скачано —
-    /// диалог применения; иначе — поиск новой версии в ленте GitHub Releases.
-    /// Ошибки молча игнорируем: приложение работает и без обновлений.
+    /// Последовательность запуска: сначала проверка обновлений (только у
+    /// установленной через Velopack копии), затем проверка инструментов — если
+    /// не найдено, открывается диалог «Инструменты не найдены» со скачиванием.
     /// </summary>
-    private async void OnLoadedCheckUpdates(object? sender, EventArgs e)
+    private async void OnLoadedStartup(object? sender, EventArgs e)
     {
-        if (_updateCheckStarted || _updates == null)
+        if (_startupDone)
         {
             return;
         }
-        _updateCheckStarted = true;
+        _startupDone = true;
 
+        // 1. Автообновления — только если приложение установлено через Velopack.
+        if (_updates != null && _updates.IsInstalled)
+        {
+            await CheckUpdatesAsync();
+        }
+
+        // 2. Bootstrap инструментов — если локатор не нашёл ничего.
+        await ShowToolsDialogIfMissingAsync();
+    }
+
+    /// <summary>
+    /// Проверка обновлений: если обновление уже скачано — диалог применения;
+    /// иначе — поиск новой версии в ленте GitHub Releases. Ошибки молча
+    /// игнорируем: приложение работает и без обновлений.
+    /// </summary>
+    private async Task CheckUpdatesAsync()
+    {
         try
         {
             // Обновление скачано, но не применено (приложение закрыли раньше)?
-            if (_updates.UpdatePendingRestart != null)
+            if (_updates!.UpdatePendingRestart != null)
             {
                 await ShowUpdateDialogAsync(null);
-                return;
             }
-
-            var update = await _updates.CheckForUpdatesAsync();
-            if (update != null)
+            else
             {
-                await ShowUpdateDialogAsync(update);
+                var update = await _updates.CheckForUpdatesAsync();
+                if (update != null)
+                {
+                    await ShowUpdateDialogAsync(update);
+                }
             }
         }
         catch
         {
             // Намеренно пусто: проверки обновлений — best effort (сети может не быть).
         }
+    }
+
+    /// <summary>
+    /// Bootstrap инструментов: если <see cref="YtDlpLocator"/> не нашёл yt-dlp
+    /// (ни в каталоге юзера, ни в репозитории, ни в PATH) — предлагаем скачать
+    /// yt-dlp/ffmpeg/deno через <see cref="ToolsDialog"/>.
+    /// </summary>
+    private async Task ShowToolsDialogIfMissingAsync()
+    {
+        if (YtDlpLocator.Locate() is not null)
+        {
+            return;
+        }
+
+        await new ToolsDialog().ShowDialog<bool?>(this);
     }
 
     private async Task ShowUpdateDialogAsync(UpdateInfo? update)
