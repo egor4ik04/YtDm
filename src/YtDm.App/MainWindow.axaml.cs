@@ -301,7 +301,7 @@ public partial class MainWindow : Window
 
     private async void OnSettingsClick(object? sender, RoutedEventArgs e)
     {
-        var dialog = new SettingsWindow(_settings);
+        var dialog = new SettingsWindow(_settings, _updates);
         var saved = await dialog.ShowDialog<bool?>(this);
         if (saved == true)
         {
@@ -340,12 +340,16 @@ public partial class MainWindow : Window
     /// <summary>
     /// Проверка обновлений: если обновление уже скачано — диалог применения;
     /// иначе — поиск новой версии в ленте GitHub Releases. Ошибки молча
-    /// игнорируем: приложение работает и без обновлений.
+    /// игнорируем: приложение работает и без обновлений. Время проверки
+    /// (даже неуспешной) сохраняем — видно в настройках.
     /// </summary>
     private async Task CheckUpdatesAsync()
     {
         try
         {
+            _settings.LastUpdateCheck = DateTime.Now;
+            SettingsStore.Save(_settings);
+
             // Обновление скачано, но не применено (приложение закрыли раньше)?
             if (_updates!.UpdatePendingRestart != null)
             {

@@ -1,3 +1,5 @@
+using System;
+
 namespace YtDm.Core;
 
 /// <summary>
@@ -18,6 +20,13 @@ public class AppSettings
     /// БЕЗ суффикса <c>,-live_chat</c> — его дописывает сборщик аргументов.
     /// </summary>
     public string SubLangs { get; set; } = "ru,en";
+
+    /// <summary>
+    /// Время последней проверки обновлений (авто при запуске или ручная —
+    /// кнопка в окне настроек). Отображается в настройках, чтобы строка
+    /// «Последняя проверка» не была пустой.
+    /// </summary>
+    public DateTime? LastUpdateCheck { get; set; }
 
     // Позже (IDEAS #10): retries — число повторов при сетевых сбоях.
     // Позже (IDEAS #6): remembered-настройки (последние качество/форматы).
