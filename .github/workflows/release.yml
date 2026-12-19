@@ -2,7 +2,7 @@ name: Release
 
 # Публикация релиза YtDm в GitHub Releases.
 # Запуск: push тега вида v1.2.3 (версия приложения = имя тега без префикса v).
-# Два джоба идут ПОСЛЕДОВАТЕЛЬНО (windows → linux), чтобы наwin и linux-файлы
+# Два джоба идут ПОСЛЕДОВАТЕЛЬНО (windows → linux), чтобы win- и linux-файлы
 # гарантированно попали в ОДИН релиз с общим тегом: второй джоб доливает
 # свои assets через `vpk upload --merge` (параллельная гонка за создание
 # релиза невозможна).
@@ -48,8 +48,11 @@ jobs:
         continue-on-error: true
         run: vpk download github --repoUrl "https://github.com/${{ github.repository }}" --channel win --token "${{ secrets.GITHUB_TOKEN }}"
 
+      # --mainExe YtDm: бинарник называется YtDm.exe (AssemblyName), а vpk по
+      # умолчанию ищет по packId (ytdm.exe). На Windows спасает регистронезависимость
+      # NTFS, но явное имя надёжнее и одинаково в обоих джобах.
       - name: Pack
-        run: vpk pack -u ytdm -v "${GITHUB_REF_NAME#v}" -p publish -o Releases --channel win --runtime win-x64
+        run: vpk pack -u ytdm -v "${GITHUB_REF_NAME#v}" -p publish -o Releases --channel win --runtime win-x64 --mainExe YtDm
 
       - name: Upload
         run: vpk upload github -o Releases --repoUrl "https://github.com/${{ github.repository }}" --token "${{ secrets.GITHUB_TOKEN }}" --channel win --publish --merge --tag "$GITHUB_REF_NAME" --releaseName "YtDm ${GITHUB_REF_NAME#v}"
@@ -73,12 +76,23 @@ jobs:
       - name: Install vpk
         run: dotnet tool install -g vpk --version 1.2.161
 
+      # vpk pack для Linux строит AppImage через СИСТЕМНЫЙ mksquashfs
+      # (Windows-сборка vpk несёт mksquashfs.exe у себя, Linux — нет).
+      # В образе ubuntu-latest squashfs-tools НЕ предустановлен, без него
+      # pack падает с exit code 255 ("Could not find 'mksquashfs' binary").
+      - name: Install squashfs-tools (mksquashfs)
+        run: sudo apt-get update && sudo apt-get install -y squashfs-tools
+
       - name: Download previous release (deltas)
         continue-on-error: true
         run: vpk download github --repoUrl "https://github.com/${{ github.repository }}" --channel linux --token "${{ secrets.GITHUB_TOKEN }}"
 
+      # --mainExe YtDm: бинарник называется YtDm (AssemblyName), а vpk по
+      # умолчанию ищет по packId (ytdm). На Linux File.Exists учитывает регистр,
+      # без этого флага pack падает с exit code 255 ("Could not find main
+      # application executable"). Проверено воспроизведением в WSL.
       - name: Pack
-        run: vpk pack -u ytdm -v "${GITHUB_REF_NAME#v}" -p publish -o Releases --channel linux --runtime linux-x64
+        run: vpk pack -u ytdm -v "${GITHUB_REF_NAME#v}" -p publish -o Releases --channel linux --runtime linux-x64 --mainExe YtDm
 
       # Релиз уже создан windows-джобом — --merge доливает linux-файлы
       # (AppImage, nupkg, releases.linux.json) в существующий релиз.

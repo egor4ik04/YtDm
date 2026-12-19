@@ -24,18 +24,18 @@
 
 ### Windows
 
-Скачайте **`YtDm-Setup.exe`** из [Releases](https://github.com/egor4ik04/YtDm/releases)
+Скачайте **`ytdm-win-Setup.exe`** из [Releases](https://github.com/egor4ik04/YtDm/releases)
 и запустите. Устанавливается в `%LocalAppData%\YtDm` (per-user, права админа
 не нужны). Обновления — автоматически через само приложение.
 
 ### Linux
 
-Скачайте **`YtDm.AppImage`** из [Releases](https://github.com/egor4ik04/YtDm/releases),
+Скачайте **`ytdm.AppImage`** из [Releases](https://github.com/egor4ik04/YtDm/releases),
 сделайте исполняемым и запустите:
 
 ```bash
-chmod +x YtDm.AppImage
-./YtDm.AppImage
+chmod +x ytdm.AppImage
+./ytdm.AppImage
 ```
 
 AppImage переносимый и сам обновляется — работает на любом дистрибутиве
@@ -89,5 +89,5 @@ dotnet run --project src/YtDm.App   # запуск GUI
 Публикуются автоматически: push тега `v*` (например `v0.1.0`) запускает
 GitHub Actions (`.github/workflows/release.yml`), который собирает `win-x64`
 и `linux-x64`, пакует через Velopack и создаёт GitHub Release
-(`YtDm-Setup.exe`, `YtDm.AppImage`, метаданные обновлений). Версия
+(`ytdm-win-Setup.exe`, `ytdm.AppImage`, метаданные обновлений). Версия
 приложения = имя тега без префикса `v`.
