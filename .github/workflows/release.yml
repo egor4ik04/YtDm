@@ -48,11 +48,13 @@ jobs:
         continue-on-error: true
         run: vpk download github --repoUrl "https://github.com/${{ github.repository }}" --channel win --token "${{ secrets.GITHUB_TOKEN }}"
 
-      # --mainExe YtDm: бинарник называется YtDm.exe (AssemblyName), а vpk по
-      # умолчанию ищет по packId (ytdm.exe). На Windows спасает регистронезависимость
-      # NTFS, но явное имя надёжнее и одинаково в обоих джобах.
+      # --mainExe YtDm.exe: бинарник называется YtDm.exe (AssemblyName), а vpk по
+      # умолчанию ищет по packId (ytdm.exe). Без флага спасала регистронезависимость
+      # NTFS, но явное имя надёжнее. ВАЖНО: валидатор vpk на Windows требует у
+      # --mainExe расширение .exe (WindowsPackOptionsValidator), поэтому здесь
+      # YtDm.exe; на Linux (ниже) — YtDm без расширения.
       - name: Pack
-        run: vpk pack -u ytdm -v "${GITHUB_REF_NAME#v}" -p publish -o Releases --channel win --runtime win-x64 --mainExe YtDm
+        run: vpk pack -u ytdm -v "${GITHUB_REF_NAME#v}" -p publish -o Releases --channel win --runtime win-x64 --mainExe YtDm.exe
 
       - name: Upload
         run: vpk upload github -o Releases --repoUrl "https://github.com/${{ github.repository }}" --token "${{ secrets.GITHUB_TOKEN }}" --channel win --publish --merge --tag "$GITHUB_REF_NAME" --releaseName "YtDm ${GITHUB_REF_NAME#v}"
@@ -90,7 +92,9 @@ jobs:
       # --mainExe YtDm: бинарник называется YtDm (AssemblyName), а vpk по
       # умолчанию ищет по packId (ytdm). На Linux File.Exists учитывает регистр,
       # без этого флага pack падает с exit code 255 ("Could not find main
-      # application executable"). Проверено воспроизведением в WSL.
+      # application executable"). Расширение .exe здесь НЕ добавляем — linux-бинарник
+      # без расширения (в отличие от windows-джоба, где валидатор vpk требует .exe).
+      # Проверено воспроизведением в WSL.
       - name: Pack
         run: vpk pack -u ytdm -v "${GITHUB_REF_NAME#v}" -p publish -o Releases --channel linux --runtime linux-x64 --mainExe YtDm
 
