@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
@@ -12,10 +14,14 @@ using YtDm.Core;
 namespace YtDm.App;
 
 /// <summary>
-/// Главное окно: выбор действия, параметры, запуск yt-dlp с живым выводом
-/// и прогрессом. Пресеты повторяют YT_MENU.bat; меню сокращено по отзыву
-/// пользователя (19.12.2026): пункты видео объединены, пакетный режим убран,
-/// показ/скачивание субтитров консолидированы с выбором типа.
+/// Главное окно: ссылка сверху + «заказ» из галочек артефактов (видео /
+/// аудио / субтитры / превью). Галочка раскрывает свой раздел настроек
+/// (выкл — раздел скрыт, не полупрозрачный); заказ применяется к ссылке,
+/// сервис гоняет по одному процессу yt-dlp на предмет × ссылку. Ничего не
+/// выбрано — кнопка «Скачать» заблокирована. В разделе субтитров — кнопка
+/// «Найти доступные» (компактный список языков, клик добавляет в строку).
+/// Опции загружаются между запусками, если в настройках включено
+/// «Запоминать опции загрузки» (по умолчанию выкл — окно свежее).
 /// </summary>
 public partial class MainWindow : Window
 {
@@ -25,19 +31,6 @@ public partial class MainWindow : Window
     private static readonly string[] AudioFormats = ["mp3", "m4a", "wav", "flac", "opus"];
     private static readonly string[] ThumbFormats = ["jpg", "png", "webp"];
     private static readonly string[] SubFormats = ["srt", "vtt", "ttml", "best"];
-
-    // Пункты меню 1–8 (кнопка «открыть папку загрузок» — отдельная).
-    private static readonly string[] MenuTitles =
-    [
-        "1) Скачать видео",
-        "2) Только аудио",
-        "3) Только превью",
-        "4) Показать субтитры",
-        "5) Скачать субтитры",
-        "6) Видео + обычные субтитры",
-        "7) Видео + автоматические субтитры",
-        "8) Показать доступные форматы видео/аудио",
-    ];
 
     private const int MaxOutputLines = 2000;
     private const int TrimmedOutputLines = 1000;
@@ -51,6 +44,12 @@ public partial class MainWindow : Window
     private DownloadService _service;
     private CancellationTokenSource? _cts;
     private int _outputLineCount;
+
+    // Поиск доступных субтитров: свой CTS (кнопка «Найти доступные») и
+    // флаг перепрополнения списка (клик по уже выбранному языку должен
+    // работать — сбрасываем SelectedIndex под защитой флага).
+    private CancellationTokenSource? _subsCts;
+    private bool _subsListUpdating;
 
     // Менеджер автообновлений (Velopack); проверка — только у установленной
     // копии (Setup.exe/AppImage), при отладке из bin IsInstalled == false.
@@ -72,71 +71,73 @@ public partial class MainWindow : Window
         // (CI проставляет версию из имени тега через -p:Version).
         Title = $"YtDm {AppVersion}";
 
-        foreach (var title in MenuTitles)
-        {
-            ModeBox.Items.Add(title);
-        }
-
-        ModeBox.SelectedIndex = 0;
+        // Языки субтитров — всегда из настроек (это настройка, не состояние
+        // заказа). Остальное — свежее или последний заказ, по тумблеру.
         SubsLangBox.Text = _settings.SubLangs;
-        ApplyRememberedSelections();
+        if (_settings.RememberDownloadOptions)
+        {
+            ApplyRememberedOrder();
+        }
+        else
+        {
+            ResetOrderToDefaults();
+        }
+        UpdateSections();
+        UpdateStartEnabled();
+        UpdateFindSubsEnabled();
 
         _updates = new UpdateManager(new GithubSource(RepositoryUrl, accessToken: null, prerelease: false));
         Loaded += OnLoadedStartup;
     }
 
-    // ---- Выбор действия и видимость параметров ----
+    // ---- Заказ: галочки и разделы ----
 
-    private void OnModeChanged(object? sender, SelectionChangedEventArgs e) => UpdatePanels();
-
-    private void UpdatePanels()
+    /// <summary>Отмеченные галочки → набор предметов заказа.</summary>
+    private OrderItems SelectedItems()
     {
-        QualityRow.IsVisible = false;
-        ContainerRow.IsVisible = false;
-        AudioRow.IsVisible = false;
-        ThumbRow.IsVisible = false;
-        SubsKindRow.IsVisible = false;
-        SubsLangRow.IsVisible = false;
-        SubFormatRow.IsVisible = false;
-
-        switch (ModeBox.SelectedIndex)
-        {
-            case 0: // 1) видео: качество + контейнер (дефолты — максимум и «как есть»)
-                QualityRow.IsVisible = true;
-                ContainerRow.IsVisible = true;
-                break;
-            case 1: // 2) аудио
-                AudioRow.IsVisible = true;
-                break;
-            case 2: // 3) превью
-                ThumbRow.IsVisible = true;
-                break;
-            case 3: // 4) показать субтитры: только тип (--list-subs перечисляет все)
-                SubsKindRow.IsVisible = true;
-                break;
-            case 4: // 5) скачать субтитры: тип + языки + формат
-                SubsKindRow.IsVisible = true;
-                SubsLangRow.IsVisible = true;
-                SubFormatRow.IsVisible = true;
-                break;
-            case 5: // 6) видео + обычные субтитры
-            case 6: // 7) видео + авто-субтитры (тип задан пунктом)
-                QualityRow.IsVisible = true;
-                ContainerRow.IsVisible = true;
-                SubsLangRow.IsVisible = true;
-                SubFormatRow.IsVisible = true;
-                break;
-        }
+        var items = OrderItems.None;
+        if (VideoCheck.IsChecked == true) items |= OrderItems.Video;
+        if (AudioCheck.IsChecked == true) items |= OrderItems.Audio;
+        if (SubsCheck.IsChecked == true) items |= OrderItems.Subs;
+        if (ThumbCheck.IsChecked == true) items |= OrderItems.Thumb;
+        return items;
     }
+
+    private void OnOrderChanged(object? sender, RoutedEventArgs e)
+    {
+        UpdateSections();
+        UpdateStartEnabled();
+    }
+
+    /// <summary>Галочка вкл → раздел раскрыт; выкл → раздел скрыт (не неактивный).</summary>
+    private void UpdateSections()
+    {
+        VideoSection.IsVisible = VideoCheck.IsChecked == true;
+        AudioSection.IsVisible = AudioCheck.IsChecked == true;
+        SubsSection.IsVisible = SubsCheck.IsChecked == true;
+        ThumbSection.IsVisible = ThumbCheck.IsChecked == true;
+    }
+
+    /// <summary>Ничего не выбрано → «Скачать» заблокирована.</summary>
+    private void UpdateStartEnabled()
+        => StartButton.IsEnabled = SelectedItems() != OrderItems.None;
+
+    private void OnUrlTextChanged(object? sender, TextChangedEventArgs e)
+        => UpdateFindSubsEnabled();
+
+    /// <summary>«Найти доступные»: пуста ссылка или идёт загрузка — неактивна.</summary>
+    private void UpdateFindSubsEnabled()
+        => FindSubsButton.IsEnabled =
+            _cts is null && (UrlBox.Text?.Trim() ?? "").Length > 0;
 
     // ---- Запуск ----
 
     private async void OnStartClick(object? sender, RoutedEventArgs e)
     {
-        YtDlpOptions options;
+        DownloadOrder order;
         try
         {
-            options = BuildOptions();
+            order = BuildOrder();
         }
         catch (YtDmException ex)
         {
@@ -144,8 +145,9 @@ public partial class MainWindow : Window
             return;
         }
 
-        // Запоминаем выбранные параметры для следующего запуска (IDEAS #6).
-        RememberSelections();
+        // Запоминаем заказ для следующего запуска (если тумблер включён);
+        // языки субтитров сохраняем всегда.
+        RememberOrder();
 
         _cts = new CancellationTokenSource();
         SetRunning(true);
@@ -156,13 +158,13 @@ public partial class MainWindow : Window
         try
         {
             var failed = await _service.RunAsync(
-                options,
+                order,
                 line => Dispatcher.UIThread.Post(() => AppendLine(line)),
                 _cts.Token);
 
             AppendLine(failed == 0
                 ? "Готово: все загрузки завершились успешно."
-                : $"Готово с ошибками: ссылок с ошибкой — {failed}.");
+                : $"Готово с ошибками: прогонов с ошибкой — {failed}.");
         }
         catch (OperationCanceledException)
         {
@@ -186,8 +188,8 @@ public partial class MainWindow : Window
 
     private void OnCancelClick(object? sender, RoutedEventArgs e) => _cts?.Cancel();
 
-    /// <summary>Собирает параметры действия из интерфейса (пресеты — как в батнике).</summary>
-    private YtDlpOptions BuildOptions()
+    /// <summary>Собирает заказ из интерфейса: галочки + параметры разделов.</summary>
+    private DownloadOrder BuildOrder()
     {
         var url = UrlBox.Text?.Trim() ?? "";
         if (url.Length == 0)
@@ -195,57 +197,25 @@ public partial class MainWindow : Window
             throw new YtDmException("Вставь ссылку.");
         }
 
-        return ModeBox.SelectedIndex switch
+        var items = SelectedItems();
+        if (items == OrderItems.None)
         {
-            0 => MakeVideo(url),
-            1 => new YtDlpOptions
-            {
-                Mode = DownloadMode.Audio, Urls = [url], AudioFormat = FromBox(AudioBox, AudioFormats),
-            },
-            2 => new YtDlpOptions
-            {
-                Mode = DownloadMode.Thumb, Urls = [url], ThumbFormat = FromBox(ThumbBox, ThumbFormats),
-            },
-            3 => new YtDlpOptions { Mode = DownloadMode.ListSubs, Urls = [url], Subs = SelectedSubsKind() },
-            4 => MakeSubs(url),
-            5 => MakeVideoWithSubs(url, SubsKind.Regular),
-            6 => MakeVideoWithSubs(url, SubsKind.Auto),
-            7 => new YtDlpOptions { Mode = DownloadMode.ListFormats, Urls = [url] },
-            _ => throw new YtDmException("Неизвестное действие."),
+            throw new YtDmException("Отметь, что скачать (хотя бы один предмет).");
+        }
+
+        return new DownloadOrder
+        {
+            Urls = [url],
+            Items = items,
+            MaxHeight = QualityHeights[QualityBox.SelectedIndex],
+            Container = FromBox(ContainerBox, Containers),
+            AudioFormat = FromBox(AudioBox, AudioFormats),
+            ThumbFormat = FromBox(ThumbBox, ThumbFormats),
+            SubLangs = SubLangs(),
+            SubFormat = SubFormats[SubFormatBox.SelectedIndex],
+            Subs = SelectedSubsKind(),
         };
     }
-
-    private YtDlpOptions MakeVideo(string url) => new()
-    {
-        Mode = DownloadMode.Video,
-        Urls = [url],
-        MaxHeight = QualityHeights[QualityBox.SelectedIndex],
-        Container = Container(),
-    };
-
-    private YtDlpOptions MakeVideoWithSubs(string url, SubsKind kind) => new()
-    {
-        Mode = DownloadMode.VideoWithSubs,
-        Urls = [url],
-        MaxHeight = QualityHeights[QualityBox.SelectedIndex],
-        Container = Container(),
-        Subs = kind,
-        SubLangs = SubLangs(),
-        SubFormat = SubFormats[SubFormatBox.SelectedIndex],
-    };
-
-    private YtDlpOptions MakeSubs(string url) => new()
-    {
-        Mode = DownloadMode.DownloadSubs,
-        Urls = [url],
-        Subs = SelectedSubsKind(),
-        SubLangs = SubLangs(),
-        SubFormat = SubFormats[SubFormatBox.SelectedIndex],
-    };
-
-    private string? Container() => FromBox(ContainerBox, Containers);
-
-    private string SubLangs() => SubsLangBox.Text?.Trim() ?? "";
 
     /// <summary>Значение комбобокса; индекс 0 — «как есть» (null).</summary>
     private static string? FromBox(ComboBox box, string[] values) =>
@@ -254,11 +224,118 @@ public partial class MainWindow : Window
     /// <summary>Тип субтитров из комбобокса (порядок совпадает с <see cref="SubsKind"/>).</summary>
     private SubsKind SelectedSubsKind() => (SubsKind)SubsKindBox.SelectedIndex;
 
-    // ---- Запоминание параметров (IDEAS #6) ----
+    private string SubLangs() => SubsLangBox.Text?.Trim() ?? "";
 
-    /// <summary>Восстанавливает последние выбранные параметры из настроек; индексы обрезаются под актуальное число элементов.</summary>
-    private void ApplyRememberedSelections()
+    // ---- «Найти доступные» субтитры ----
+
+    private async void OnFindSubsClick(object? sender, RoutedEventArgs e)
     {
+        var url = UrlBox.Text?.Trim() ?? "";
+        if (url.Length == 0)
+        {
+            return; // кнопка при пустой ссылке неактивна — на всякий случай
+        }
+
+        var kind = SelectedSubsKind();
+        FindSubsButton.IsEnabled = false;
+        SubsWarnText.IsVisible = false;
+        SubsListBox.IsVisible = false;
+
+        _subsCts = new CancellationTokenSource();
+        try
+        {
+            var found = await _service.ListSubsAsync(url, kind, _subsCts.Token);
+            ShowSubsList(found);
+        }
+        catch (OperationCanceledException)
+        {
+            // Отмена поиска — тихо.
+        }
+        catch (YtDmException ex)
+        {
+            SubsWarnText.Text = ex.Message;
+            SubsWarnText.IsVisible = true;
+        }
+        finally
+        {
+            _subsCts?.Dispose();
+            _subsCts = null;
+            UpdateFindSubsEnabled();
+        }
+    }
+
+    /// <summary>
+    /// Показывает компактный список найденных языков и некритичное
+    /// предупреждение: субтитров нет вовсе либо среди найденных нет ни
+    /// одного языка из строки юзера.
+    /// </summary>
+    private void ShowSubsList(IReadOnlyList<SubsLangInfo> found)
+    {
+        _subsListUpdating = true;
+        SubsListBox.ItemsSource = found
+            .Select(f => new SubsLangItem(f.Code, f.Name))
+            .ToList();
+        SubsListBox.SelectedIndex = -1;
+        _subsListUpdating = false;
+        SubsListBox.IsVisible = found.Count > 0;
+
+        if (found.Count == 0)
+        {
+            SubsWarnText.Text = "Субтитры выбранного типа для этой ссылки не найдены.";
+            SubsWarnText.IsVisible = true;
+            return;
+        }
+
+        var mine = SubLangs().Split(',',
+            StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (mine.Length > 0 &&
+            !mine.Any(code => found.Any(f => f.Code.Equals(code, StringComparison.OrdinalIgnoreCase))))
+        {
+            SubsWarnText.Text =
+                $"Среди доступных нет твоих языков ({string.Join(", ", mine)}).";
+            SubsWarnText.IsVisible = true;
+        }
+    }
+
+    /// <summary>Клик по языку в списке добавляет его в строку «ru,en».</summary>
+    private void OnSubsLangClick(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_subsListUpdating || SubsListBox.SelectedItem is not SubsLangItem item)
+        {
+            return;
+        }
+
+        var langs = SubLangs().Split(',',
+            StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+        if (!langs.Contains(item.Code, StringComparer.OrdinalIgnoreCase))
+        {
+            langs.Add(item.Code);
+            SubsLangBox.Text = string.Join(",", langs);
+        }
+
+        // Сбрасываем выделение, чтобы повторный клик по тому же языку сработал.
+        _subsListUpdating = true;
+        SubsListBox.SelectedIndex = -1;
+        _subsListUpdating = false;
+    }
+
+    /// <summary>Элемент компактного списка субтитров: «код — имя».</summary>
+    private sealed record SubsLangItem(string Code, string Name)
+    {
+        public override string ToString() => $"{Code} — {Name}";
+    }
+
+    // ---- Запоминание заказа (тумблер «Запоминать опции загрузки») ----
+
+    /// <summary>Восстанавливает последний заказ из настроек (галочки + индексы).</summary>
+    private void ApplyRememberedOrder()
+    {
+        var items = (OrderItems)_settings.LastOrderItems;
+        VideoCheck.IsChecked = items.HasFlag(OrderItems.Video);
+        AudioCheck.IsChecked = items.HasFlag(OrderItems.Audio);
+        SubsCheck.IsChecked = items.HasFlag(OrderItems.Subs);
+        ThumbCheck.IsChecked = items.HasFlag(OrderItems.Thumb);
+
         QualityBox.SelectedIndex = ClampIndex(QualityBox, _settings.LastQualityIndex);
         ContainerBox.SelectedIndex = ClampIndex(ContainerBox, _settings.LastContainerIndex);
         AudioBox.SelectedIndex = ClampIndex(AudioBox, _settings.LastAudioIndex);
@@ -267,15 +344,42 @@ public partial class MainWindow : Window
         SubFormatBox.SelectedIndex = ClampIndex(SubFormatBox, _settings.LastSubFormatIndex);
     }
 
-    /// <summary>Сохраняет текущие индексы комбобоксов в настройки.</summary>
-    private void RememberSelections()
+    /// <summary>Свежее окно: все галочки сняты, значения — дефолты из XAML.</summary>
+    private void ResetOrderToDefaults()
     {
-        _settings.LastQualityIndex = QualityBox.SelectedIndex;
-        _settings.LastContainerIndex = ContainerBox.SelectedIndex;
-        _settings.LastAudioIndex = AudioBox.SelectedIndex;
-        _settings.LastThumbIndex = ThumbBox.SelectedIndex;
-        _settings.LastSubsKindIndex = SubsKindBox.SelectedIndex;
-        _settings.LastSubFormatIndex = SubFormatBox.SelectedIndex;
+        VideoCheck.IsChecked = false;
+        AudioCheck.IsChecked = false;
+        SubsCheck.IsChecked = false;
+        ThumbCheck.IsChecked = false;
+
+        QualityBox.SelectedIndex = 0;
+        ContainerBox.SelectedIndex = 0;
+        AudioBox.SelectedIndex = 0;
+        ThumbBox.SelectedIndex = 0;
+        SubsKindBox.SelectedIndex = 0;
+        SubFormatBox.SelectedIndex = 3; // Best
+    }
+
+    /// <summary>
+    /// Сохраняет заказ (если тумблер включён) и языки субтитров (всегда —
+    /// это настройка) при нажатии «Скачать».
+    /// </summary>
+    private void RememberOrder()
+    {
+        var langs = SubLangs();
+        _settings.SubLangs = langs.Length > 0 ? langs : "ru,en";
+
+        if (_settings.RememberDownloadOptions)
+        {
+            _settings.LastOrderItems = (int)SelectedItems();
+            _settings.LastQualityIndex = QualityBox.SelectedIndex;
+            _settings.LastContainerIndex = ContainerBox.SelectedIndex;
+            _settings.LastAudioIndex = AudioBox.SelectedIndex;
+            _settings.LastThumbIndex = ThumbBox.SelectedIndex;
+            _settings.LastSubsKindIndex = SubsKindBox.SelectedIndex;
+            _settings.LastSubFormatIndex = SubFormatBox.SelectedIndex;
+        }
+
         SettingsStore.Save(_settings);
     }
 
@@ -311,9 +415,13 @@ public partial class MainWindow : Window
 
     private void SetRunning(bool running)
     {
-        StartButton.IsEnabled = !running;
+        StartButton.IsEnabled = !running && SelectedItems() != OrderItems.None;
         CancelButton.IsEnabled = running;
-        ModeBox.IsEnabled = !running;
+        VideoCheck.IsEnabled = !running;
+        AudioCheck.IsEnabled = !running;
+        SubsCheck.IsEnabled = !running;
+        ThumbCheck.IsEnabled = !running;
+        FindSubsButton.IsEnabled = !running && (UrlBox.Text?.Trim() ?? "").Length > 0;
         OpenFolderButton.IsEnabled = !running;
         SettingsButton.IsEnabled = !running;
     }
@@ -338,11 +446,19 @@ public partial class MainWindow : Window
         var saved = await dialog.ShowDialog<bool?>(this);
         if (saved == true)
         {
-            // Перечитываем настройки и подставляем значения в форму.
+            // Перечитываем настройки; языки субтитров — всегда из настроек.
+            // Заказ подставляем, если тумблер запоминания включён (юзер мог
+            // включить его только что); выключен — текущая форма не трогаем.
             _settings = SettingsStore.Load();
             _service = new DownloadService(_settings);
             SubsLangBox.Text = _settings.SubLangs;
-            ApplyRememberedSelections();
+            if (_settings.RememberDownloadOptions)
+            {
+                ApplyRememberedOrder();
+            }
+            UpdateSections();
+            UpdateStartEnabled();
+            UpdateFindSubsEnabled();
         }
     }
 
@@ -373,7 +489,7 @@ public partial class MainWindow : Window
         // 2. Bootstrap инструментов — если локатор не нашёл ничего.
         await ShowToolsDialogIfMissingAsync();
 
-        // 3. Тихое автообновление yt-dlp — в фоне, ошибки проглатываем.
+        // 3. Тихое автообновление yt-dlp — в background, ошибки проглатываем.
         _ = TryAutoUpdateYtDlpAsync();
     }
 

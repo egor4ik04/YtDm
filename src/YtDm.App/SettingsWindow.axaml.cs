@@ -14,7 +14,8 @@ using YtDm.Core;
 namespace YtDm.App;
 
 /// <summary>
-/// Окно настроек: папка загрузок, языки субтитров, обновления (тумблер
+/// Окно настроек: папка загрузок, языки субтитров, загрузка (тумблер
+/// «Запоминать опции загрузки» — по умолчанию выкл), обновления (тумблер
 /// автопроверки при запуске, ручная проверка + строка «Последняя проверка» с
 /// результатом, включая ошибки — чтобы сбой проверки был виден, а не проглочен
 /// молча; кнопка перехода в репозиторий) и инструменты (версии, кнопки
@@ -41,6 +42,7 @@ public partial class SettingsWindow : Window
         LastCheckText.Text = FormatLastCheck();
         AutoCheckToggle.IsChecked = _settings.AutoCheckUpdates;
         AutoUpdateYtDlpToggle.IsChecked = _settings.AutoUpdateYtDlp;
+        RememberOptionsToggle.IsChecked = _settings.RememberDownloadOptions;
 
         Loaded += async (_, _) => await LoadToolsAsync();
         // Закрытие окна (в т.ч. крестиком) отменяет идущее скачивание инструментов.
@@ -243,6 +245,7 @@ public partial class SettingsWindow : Window
 
         _settings.AutoCheckUpdates = AutoCheckToggle.IsChecked == true;
         _settings.AutoUpdateYtDlp = AutoUpdateYtDlpToggle.IsChecked == true;
+        _settings.RememberDownloadOptions = RememberOptionsToggle.IsChecked == true;
 
         SettingsStore.Save(_settings);
         Close(true);
