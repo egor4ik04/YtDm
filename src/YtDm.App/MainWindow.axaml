@@ -87,7 +87,14 @@
                     BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
                     BorderThickness="1" CornerRadius="8" Padding="12,10">
                 <StackPanel Spacing="6">
-                    <TextBlock Text="Субтитры" FontWeight="SemiBold"/>
+                    <!-- Заголовок с галочкой в той же строке (без отдельной
+                         строки, окно не растёт): «В папку с видео» — вкл. по умолчанию. -->
+                    <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Text="Субтитры" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        <CheckBox x:Name="SubsInVideoCheck" Grid.Column="1" Content="В папку с видео"
+                                  IsChecked="True" VerticalAlignment="Center"
+                                  ToolTip.Tip="При выборе видео + субтитров вместе файл субтитров пишется рядом с видео (папка video\); без галочки — в subs\"/>
+                    </Grid>
                     <Grid ColumnDefinitions="Auto,*">
                         <TextBlock Text="Тип субтитров:" VerticalAlignment="Center" Width="150"/>
                         <ComboBox x:Name="SubsKindBox" Grid.Column="1" HorizontalAlignment="Stretch"

@@ -6,7 +6,8 @@ namespace YtDm.Core;
 /// одному процессу на предмет × ссылку. Комбинации (решения 21.12.2026):
 /// видео + аудио → два файла (видео со звуком + аудиофайл отдельно);
 /// видео + субтитры → один прогон с --write-subs --embed-subs (отдельный
-/// файл в subs\ + встроенные в видео); смешанный заказ → подпапки по
+/// файл рядом с видео либо в subs\ — галочка «В папку с видео» — плюс
+/// встроенные в видео); смешанный заказ → подпапки по
 /// типам (video\ audio\ subs\ thumbs\). Ссылка добавляется последней
 /// (её передаёт вызывающий — по одной на прогон).
 /// </summary>
@@ -25,7 +26,8 @@ public static class YtDlpArgsBuilder
     /// <summary>
     /// Прогоны заказа — по одному на каждый выбранный предмет. Субтитры
     /// отдельным прогоном только когда видео не выбрано: с видео субтитры
-    /// пишутся тем же прогоном (файл в subs\ и встроенные в видео).
+    /// пишутся тем же прогоном (файл рядом с видео либо в subs\ плюс
+    /// встроенные в видео).
     /// </summary>
     public static IReadOnlyList<Run> BuildRuns(DownloadOrder order, string downloadsFolder)
     {
@@ -56,8 +58,8 @@ public static class YtDlpArgsBuilder
 
     /// <summary>
     /// Видео: качество (высота — верхняя граница) + контейнер; субтитры,
-    /// если выбраны, — в том же прогоне (отдельный файл в subs\ и встроенные
-    /// в видео: --write-subs --embed-subs).
+    /// если выбраны, — в том же прогоне (отдельный файл рядом с видео либо
+    /// в subs\ плюс встроенные в видео: --write-subs --embed-subs).
     /// </summary>
     private static List<string> BuildVideo(DownloadOrder order, string downloadsFolder)
     {
@@ -82,17 +84,20 @@ public static class YtDlpArgsBuilder
         args.Add("-o");
         args.Add(OutputTemplate(downloadsFolder, "video"));
 
-        // Субтитры при видео — отдельным файлом в subs\ (не рядом с видео).
+        // Субтитры при видео — отдельным файлом (помимо встраивания в видео).
         // Штатный механизм yt-dlp: второй -o с типом subtitle: — прогон тот
         // же, докачки и ручных переносов нет. Сам yt-dlp пишет саб рядом с
         // видео (нужен для --embed-subs), встраивает его в видео и сам
-        // переносит файл по этому шаблону (MoveFiles); папку subs\ создаёт
-        // сам. Язык в шаблон не включаем — yt-dlp сам дописывает .<lang>
-        // перед расширением (иначе при нескольких языках файлы затрутся).
+        // переносит файл по этому шаблону (MoveFiles); папку создаёт сам.
+        // Галочка «В папку с видео» (вкл. по умолчанию): файл в video\ рядом
+        // с видео; выключена — в subs\. Язык в шаблон не включаем — yt-dlp
+        // сам дописывает .<lang> перед расширением (иначе при нескольких
+        // языках файлы затрутся).
         if (order.Items.HasFlag(OrderItems.Subs))
         {
+            var subsFolder = order.SubsInVideoFolder ? "video" : "subs";
             args.Add("-o");
-            args.Add("subtitle:" + OutputTemplate(downloadsFolder, "subs"));
+            args.Add("subtitle:" + OutputTemplate(downloadsFolder, subsFolder));
         }
 
         return args;

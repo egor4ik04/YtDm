@@ -71,9 +71,11 @@ public partial class MainWindow : Window
         // (CI проставляет версию из имени тега через -p:Version).
         Title = $"YtDm {AppVersion}";
 
-        // Языки субтитров — всегда из настроек (это настройка, не состояние
-        // заказа). Остальное — свежее или последний заказ, по тумблеру.
+        // Языки субтитров и «В папку с видео» — всегда из настроек (это
+        // настройки, не состояние заказа). Остальное — свежее или последний
+        // заказ, по тумблеру.
         SubsLangBox.Text = _settings.SubLangs;
+        SubsInVideoCheck.IsChecked = _settings.SubsInVideoFolder;
         if (_settings.RememberDownloadOptions)
         {
             ApplyRememberedOrder();
@@ -116,7 +118,13 @@ public partial class MainWindow : Window
         AudioSection.IsVisible = AudioCheck.IsChecked == true;
         SubsSection.IsVisible = SubsCheck.IsChecked == true;
         ThumbSection.IsVisible = ThumbCheck.IsChecked == true;
+        UpdateSubsInVideoEnabled();
     }
+
+    /// <summary>«В папку с видео» имеет смысл только при выбранном видео:
+    /// без видео папки с видео нет, субтитры всегда идут в subs\.</summary>
+    private void UpdateSubsInVideoEnabled()
+        => SubsInVideoCheck.IsEnabled = VideoCheck.IsChecked == true;
 
     /// <summary>Ничего не выбрано → «Скачать» заблокирована.</summary>
     private void UpdateStartEnabled()
@@ -214,6 +222,7 @@ public partial class MainWindow : Window
             SubLangs = SubLangs(),
             SubFormat = SubFormats[SubFormatBox.SelectedIndex],
             Subs = SelectedSubsKind(),
+            SubsInVideoFolder = SubsInVideoCheck.IsChecked == true,
         };
     }
 
@@ -361,13 +370,15 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Сохраняет заказ (если тумблер включён) и языки субтитров (всегда —
-    /// это настройка) при нажатии «Скачать».
+    /// Сохраняет заказ (если тумблер включён); языки субтитров и
+    /// «В папку с видео» сохраняются всегда (это настройки) — при нажатии
+    /// «Скачать».
     /// </summary>
     private void RememberOrder()
     {
         var langs = SubLangs();
         _settings.SubLangs = langs.Length > 0 ? langs : "ru,en";
+        _settings.SubsInVideoFolder = SubsInVideoCheck.IsChecked == true;
 
         if (_settings.RememberDownloadOptions)
         {
@@ -420,6 +431,7 @@ public partial class MainWindow : Window
         VideoCheck.IsEnabled = !running;
         AudioCheck.IsEnabled = !running;
         SubsCheck.IsEnabled = !running;
+        SubsInVideoCheck.IsEnabled = !running && VideoCheck.IsChecked == true;
         ThumbCheck.IsEnabled = !running;
         FindSubsButton.IsEnabled = !running && (UrlBox.Text?.Trim() ?? "").Length > 0;
         OpenFolderButton.IsEnabled = !running;
@@ -452,6 +464,7 @@ public partial class MainWindow : Window
             _settings = SettingsStore.Load();
             _service = new DownloadService(_settings);
             SubsLangBox.Text = _settings.SubLangs;
+            SubsInVideoCheck.IsChecked = _settings.SubsInVideoFolder;
             if (_settings.RememberDownloadOptions)
             {
                 ApplyRememberedOrder();

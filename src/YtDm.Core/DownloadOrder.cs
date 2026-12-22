@@ -19,7 +19,9 @@ public enum OrderItems
     Audio = 2,
 
     /// <summary>Субтитры отдельным файлом (когда видео не выбрано;
-    /// с видео пишутся тем же прогоном — файл в subs\ и встроенные в видео).</summary>
+    /// с видео пишутся тем же прогоном — файл рядом с видео
+    /// (<see cref="DownloadOrder.SubsInVideoFolder"/>) либо в subs\ плюс
+    /// встроенные в видео).</summary>
     Subs = 4,
 
     /// <summary>Превью (миниатюра).</summary>
@@ -63,4 +65,12 @@ public sealed record DownloadOrder
 
     /// <summary>Тип субтитров: обычные, автоматические или оба.</summary>
     public SubsKind Subs { get; init; } = SubsKind.Regular;
+
+    /// <summary>
+    /// Писать файл субтитров в папку с видео (<c>video\</c>) вместо
+    /// <c>subs\</c>. Имеет смысл только когда видео и субтитры выбраны
+    /// вместе; без видео субтитры всегда в <c>subs\</c>. По умолчанию true —
+    /// галочка «В папку с видео» в разделе субтитров включена по умолчанию.
+    /// </summary>
+    public bool SubsInVideoFolder { get; init; } = true;
 }
