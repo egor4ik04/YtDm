@@ -14,14 +14,20 @@ using YtDm.Core;
 namespace YtDm.App;
 
 /// <summary>
-/// Главное окно: ссылка сверху + «заказ» из галочек артефактов (видео /
-/// аудио / субтитры / превью). Галочка раскрывает свой раздел настроек
-/// (выкл — раздел скрыт, не полупрозрачный); заказ применяется к ссылке,
-/// сервис гоняет по одному процессу yt-dlp на предмет × ссылку. Ничего не
-/// выбрано — кнопка «Скачать» заблокирована. В разделе субтитров — кнопка
-/// «Найти доступные» (компактный список языков, клик добавляет в строку).
-/// Опции загружаются между запусками, если в настройках включено
-/// «Запоминать опции загрузки» (по умолчанию выкл — окно свежее).
+/// Главное окно: ссылка сверху + режим «Видео»/«Плейлист» + «заказ» из
+/// галочек артефактов (видео / аудио / субтитры / превью). Галочка
+/// раскрывает свой раздел настроек (выкл — раздел скрыт, не
+/// полупрозрачный); заказ применяется к ссылке, сервис гоняет по одному
+/// процессу yt-dlp на предмет × ссылку. Ничего не выбрано — кнопка
+/// «Скачать» заблокирована. В разделе субтитров — кнопка «Найти
+/// доступные» (компактный список языков, клик добавляет в строку);
+/// в режиме «Плейлист» она ищет субтитры у первого видео плейлиста
+/// («Найти у первого видео»). Режим «Плейлист» (0.2.0): ссылка
+/// валидируется по форме (чистая ссылка «не того» режима — ошибка),
+/// плейлист качается по элементам в playlists\&lt;имя&gt; с паузами и
+/// статусом «видео i/N». Опции загружаются между запусками, если в
+/// настройках включено «Запоминать опции загрузки» (по умолчанию выкл —
+/// окно свежее); режим, раскладка и пауза плейлиста запоминаются всегда.
 /// </summary>
 public partial class MainWindow : Window
 {
@@ -45,6 +51,13 @@ public partial class MainWindow : Window
     private CancellationTokenSource? _cts;
     private int _outputLineCount;
 
+    // Настройки плейлиста: _initializing — идёт инициализация (Checked из
+    // XAML не должен перезаписывать настройки); _applyingSettings —
+    // ApplyPlaylistSettings применяет настройки (обработчики изменений
+    // не должны запускать сохранение).
+    private bool _initializing = true;
+    private bool _applyingSettings;
+
     // Поиск доступных субтитров: свой CTS (кнопка «Найти доступные») и
     // флаг перепрополнения списка (клик по уже выбранному языку должен
     // работать — сбрасываем SelectedIndex под защитой флага).
@@ -67,15 +80,20 @@ public partial class MainWindow : Window
 
         InitializeComponent();
 
+        // XAML мог дёрнуть Checked на радиокнопках — после этой точки
+        // обработчики работают в обычном режиме.
+        _initializing = false;
+
         // Версия в заголовке — чтобы обновление было видно без «О программе»
         // (CI проставляет версию из имени тега через -p:Version).
         Title = $"YtDm {AppVersion}";
 
-        // Языки субтитров и «В папку с видео» — всегда из настроек (это
-        // настройки, не состояние заказа). Остальное — свежее или последний
-        // заказ, по тумблеру.
+        // Языки субтитров, «В папку с видео» и настройки плейлиста (режим,
+        // раскладка, паузы) — всегда из настроек (это настройки, не состояние
+        // заказа). Остальное — свежее или последний заказ, по тумблеру.
         SubsLangBox.Text = _settings.SubLangs;
         SubsInVideoCheck.IsChecked = _settings.SubsInVideoFolder;
+        ApplyPlaylistSettings();
         if (_settings.RememberDownloadOptions)
         {
             ApplyRememberedOrder();
@@ -131,12 +149,129 @@ public partial class MainWindow : Window
         => StartButton.IsEnabled = SelectedItems() != OrderItems.None;
 
     private void OnUrlTextChanged(object? sender, TextChangedEventArgs e)
-        => UpdateFindSubsEnabled();
+    {
+        UpdateModeHint();
+        UpdateFindSubsEnabled();
+    }
 
     /// <summary>«Найти доступные»: пуста ссылка или идёт загрузка — неактивна.</summary>
     private void UpdateFindSubsEnabled()
         => FindSubsButton.IsEnabled =
             _cts is null && (UrlBox.Text?.Trim() ?? "").Length > 0;
+
+    // ---- Режим (Видео/Плейлист) и настройки плейлиста ----
+
+    /// <summary>
+    /// Переключение режима: показать/скрыть раздел плейлиста и статус,
+    /// «Найти доступные» ↔ «Найти у первого видео», подсказка смешанной
+    /// ссылки, сохранить режим в настройки. При инициализации (Checked из
+    /// XAML) и при ApplyPlaylistSettings — молча: иначе установка значений
+    /// запускала бы лишнее сохранение.
+    /// </summary>
+    private void OnModeChanged(object? sender, RoutedEventArgs e)
+    {
+        if (_initializing || _applyingSettings)
+        {
+            return;
+        }
+
+        SavePlaylistSettings();
+        UpdateModeUi();
+        UpdateModeHint();
+    }
+
+    /// <summary>Галочка раскладки плейлиста: сохранить настройки.</summary>
+    private void OnPlaylistLayoutChanged(object? sender, RoutedEventArgs e)
+    {
+        if (_initializing || _applyingSettings)
+        {
+            return;
+        }
+
+        SavePlaylistSettings();
+    }
+
+    /// <summary>Пауза между видео (мин/макс): сохранить настройки.</summary>
+    private void OnPauseChanged(object? sender, NumericUpDownValueChangedEventArgs e)
+    {
+        if (_initializing || _applyingSettings)
+        {
+            return;
+        }
+
+        SavePlaylistSettings();
+    }
+
+    /// <summary>Показ/скрытие UI плейлиста в зависимости от режима.</summary>
+    private void UpdateModeUi()
+    {
+        var playlist = PlaylistModeRadio.IsChecked == true;
+        PlaylistSection.IsVisible = playlist;
+        PlaylistStatusText.IsVisible = playlist;
+        UrlBox.PlaceholderText = playlist
+            ? "Вставь ссылку на плейлист"
+            : "Вставь ссылку на видео";
+        if (!playlist)
+        {
+            PlaylistStatusText.Text = "";
+        }
+
+        FindSubsButton.Content = playlist
+            ? "Найти у первого видео"
+            : "Найти доступные";
+    }
+
+    /// <summary>
+    /// Подсказка смешанной ссылки (watch?v=X&amp;list=Y): в режиме «Видео»
+    /// скачается только видео, в режиме «Плейлист» — весь плейлист.
+    /// Некритичная, скачивание не блокирует.
+    /// </summary>
+    private void UpdateModeHint()
+    {
+        var url = UrlBox.Text?.Trim() ?? "";
+        string? hint = null;
+        if (url.Length > 0 && LinkClassifier.Classify(url) == LinkKind.Mixed)
+        {
+            hint = PlaylistModeRadio.IsChecked == true
+                ? "Смешанная ссылка (видео + плейлист): в режиме «Плейлист» скачается весь плейлист."
+                : "Смешанная ссылка (видео + плейлист): в режиме «Видео» скачается только это видео.";
+        }
+
+        ModeHintText.Text = hint ?? "";
+        ModeHintText.IsVisible = hint is not null;
+    }
+
+    /// <summary>Применяет настройки плейлиста (режим, раскладка, паузы) к элементам.</summary>
+    private void ApplyPlaylistSettings()
+    {
+        _applyingSettings = true;
+        try
+        {
+            VideoModeRadio.IsChecked = !_settings.PlaylistMode;
+            PlaylistModeRadio.IsChecked = _settings.PlaylistMode;
+            PlaylistPerItemCheck.IsChecked = _settings.PlaylistPerItemFolders;
+            PauseMinBox.Value = _settings.PlaylistPauseMin;
+            PauseMaxBox.Value = _settings.PlaylistPauseMax;
+        }
+        finally
+        {
+            _applyingSettings = false;
+        }
+
+        UpdateModeUi();
+        UpdateModeHint();
+    }
+
+    /// <summary>Сохраняет все настройки плейлиста (всегда, независимо от
+    /// тумблера «Запоминать опции загрузки»).</summary>
+    private void SavePlaylistSettings()
+    {
+        _settings.PlaylistMode = PlaylistModeRadio.IsChecked == true;
+        _settings.PlaylistPerItemFolders = PlaylistPerItemCheck.IsChecked == true;
+        _settings.PlaylistPauseMin = (int)Math.Min(600, Math.Max(0, PauseMinBox.Value ?? 0));
+        _settings.PlaylistPauseMax = (int)Math.Min(600, Math.Max(0, PauseMaxBox.Value ?? 0));
+        SettingsStore.Save(_settings);
+    }
 
     // ---- Запуск ----
 
@@ -165,14 +300,33 @@ public partial class MainWindow : Window
 
         try
         {
-            var failed = await _service.RunAsync(
-                order,
-                line => Dispatcher.UIThread.Post(() => AppendLine(line)),
-                _cts.Token);
+            if (PlaylistModeRadio.IsChecked == true)
+            {
+                // Плейлист: по элементам, с паузами и статусом; колбэки
+                // строк и статуса — с маршалингом в UI-поток.
+                PlaylistStatusText.Text = "";
+                var summary = await _service.RunPlaylistAsync(
+                    order,
+                    line => Dispatcher.UIThread.Post(() => AppendLine(line)),
+                    status => Dispatcher.UIThread.Post(() => PlaylistStatusText.Text = status),
+                    _cts.Token);
 
-            AppendLine(failed == 0
-                ? "Готово: все загрузки завершились успешно."
-                : $"Готово с ошибками: прогонов с ошибкой — {failed}.");
+                var total = summary.Downloaded + summary.Skipped;
+                AppendLine(summary.Skipped > 0
+                    ? $"Готово: скачано {summary.Downloaded}/{total}, пропущено {summary.Skipped}."
+                    : $"Готово: скачано {summary.Downloaded}/{total}.");
+            }
+            else
+            {
+                var failed = await _service.RunAsync(
+                    order,
+                    line => Dispatcher.UIThread.Post(() => AppendLine(line)),
+                    _cts.Token);
+
+                AppendLine(failed == 0
+                    ? "Готово: все загрузки завершились успешно."
+                    : $"Готово с ошибками: прогонов с ошибкой — {failed}.");
+            }
         }
         catch (OperationCanceledException)
         {
@@ -209,6 +363,16 @@ public partial class MainWindow : Window
         if (items == OrderItems.None)
         {
             throw new YtDmException("Отметь, что скачать (хотя бы один предмет).");
+        }
+
+        // Валидация режима: чистая ссылка «не того» режима — ошибка;
+        // смешанная годится в оба режима, Unknown передаётся yt-dlp как есть.
+        var playlistMode = PlaylistModeRadio.IsChecked == true;
+        var mismatch = LinkClassifier.ModeMismatchError(
+            LinkClassifier.Classify(url), playlistMode);
+        if (mismatch is not null)
+        {
+            throw new YtDmException(mismatch);
         }
 
         return new DownloadOrder
@@ -253,7 +417,10 @@ public partial class MainWindow : Window
         _subsCts = new CancellationTokenSource();
         try
         {
-            var found = await _service.ListSubsAsync(url, kind, _subsCts.Token);
+            // В режиме плейлиста субтитры ищутся у первого видео плейлиста.
+            var found = PlaylistModeRadio.IsChecked == true
+                ? await ListSubsFromPlaylistAsync(url, kind, _subsCts.Token)
+                : await _service.ListSubsAsync(url, kind, _subsCts.Token);
             ShowSubsList(found);
         }
         catch (OperationCanceledException)
@@ -271,6 +438,45 @@ public partial class MainWindow : Window
             _subsCts = null;
             UpdateFindSubsEnabled();
         }
+    }
+
+    /// <summary>
+    /// Субтитры в режиме плейлиста: анализ плейлиста (кэш в сервисе) и
+    /// поиск у первых элементов — до пяти: первое видео может быть
+    /// недоступно или без субтитров выбранного типа. Любой ответ (включая
+    /// пустой список) завершает поиск; ошибка — переход к следующему
+    /// элементу.
+    /// </summary>
+    private async Task<IReadOnlyList<SubsLangInfo>> ListSubsFromPlaylistAsync(
+        string url, SubsKind kind, CancellationToken token)
+    {
+        var playlist = await _service.AnalyzePlaylistAsync(url, token);
+
+        // Не-YouTube плейлисты: ищем прямо по ссылке плейлиста — yt-dlp сам
+        // возьмёт первое доступное видео.
+        if (!LinkClassifier.IsYouTubeUrl(playlist.Url))
+        {
+            return await _service.ListSubsAsync(playlist.Url, kind, token);
+        }
+
+        YtDmException? lastError = null;
+        var attempts = Math.Min(5, playlist.Items.Count);
+        for (var i = 0; i < attempts; i++)
+        {
+            try
+            {
+                return await _service.ListSubsAsync(
+                    $"https://www.youtube.com/watch?v={playlist.Items[i].VideoId}",
+                    kind,
+                    token);
+            }
+            catch (YtDmException ex)
+            {
+                lastError = ex;
+            }
+        }
+
+        throw lastError ?? new YtDmException("Не удалось получить субтитры плейлиста.");
     }
 
     /// <summary>
@@ -433,6 +639,9 @@ public partial class MainWindow : Window
         SubsCheck.IsEnabled = !running;
         SubsInVideoCheck.IsEnabled = !running && VideoCheck.IsChecked == true;
         ThumbCheck.IsEnabled = !running;
+        PlaylistPerItemCheck.IsEnabled = !running;
+        PauseMinBox.IsEnabled = !running;
+        PauseMaxBox.IsEnabled = !running;
         FindSubsButton.IsEnabled = !running && (UrlBox.Text?.Trim() ?? "").Length > 0;
         OpenFolderButton.IsEnabled = !running;
         SettingsButton.IsEnabled = !running;
@@ -465,6 +674,7 @@ public partial class MainWindow : Window
             _service = new DownloadService(_settings);
             SubsLangBox.Text = _settings.SubLangs;
             SubsInVideoCheck.IsChecked = _settings.SubsInVideoFolder;
+            ApplyPlaylistSettings();
             if (_settings.RememberDownloadOptions)
             {
                 ApplyRememberedOrder();

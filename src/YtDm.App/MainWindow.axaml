@@ -3,17 +3,31 @@
         x:Class="YtDm.App.MainWindow"
         Title="YtDm" Width="920" Height="700" MinWidth="720" MinHeight="520"
         WindowStartupLocation="CenterScreen">
-    <Grid Margin="16" RowDefinitions="Auto,Auto,*,Auto">
+    <Grid Margin="16" RowDefinitions="Auto,Auto,Auto,*,Auto">
 
-        <!-- Ссылка (заказ применяется к ней) -->
-        <Grid Grid.Row="0" ColumnDefinitions="Auto,*" Margin="0,0,0,8">
+        <!-- Ссылка + режим (Видео/Плейлист): поведение задаёт режим, а не форма ссылки -->
+        <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,8">
             <TextBlock Text="Ссылка:" VerticalAlignment="Center" Width="150"/>
             <TextBox x:Name="UrlBox" Grid.Column="1" PlaceholderText="Вставь ссылку на видео"
                      TextChanged="OnUrlTextChanged"/>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="12" Margin="16,0,0,0"
+                        VerticalAlignment="Center">
+                <TextBlock Text="Режим:" VerticalAlignment="Center"/>
+                <RadioButton x:Name="VideoModeRadio" Content="Видео" GroupName="Mode"
+                             IsChecked="True" IsCheckedChanged="OnModeChanged"
+                             ToolTip.Tip="Одиночное видео. Смешанная ссылка (видео + плейлист) — только видео."/>
+                <RadioButton x:Name="PlaylistModeRadio" Content="Плейлист" GroupName="Mode"
+                             IsCheckedChanged="OnModeChanged"
+                             ToolTip.Tip="Весь плейлист по элементам: папка playlists\имя, паузы, индекс в именах файлов."/>
+            </StackPanel>
         </Grid>
 
-        <!-- Заказ: галочки артефактов + раскрывающиеся разделы настроек -->
-        <StackPanel Grid.Row="1" Margin="0,0,0,8" Spacing="8">
+        <!-- Подсказка режима (смешанные ссылки): некритичная, не блокирует. -->
+        <TextBlock x:Name="ModeHintText" Grid.Row="1" IsVisible="False" FontSize="12"
+                   Foreground="#B45309" TextWrapping="Wrap" Margin="150,-4,0,8"/>
+
+        <!-- Заказ: галочки артефактов + раздел плейлиста + раскрывающиеся разделы настроек -->
+        <StackPanel Grid.Row="2" Margin="0,0,0,8" Spacing="8">
             <TextBlock Text="Что скачать:" FontWeight="SemiBold"/>
             <StackPanel Orientation="Horizontal" Spacing="20">
                 <CheckBox x:Name="VideoCheck" Content="Видео"
@@ -25,6 +39,36 @@
                 <CheckBox x:Name="ThumbCheck" Content="Превью"
                           IsCheckedChanged="OnOrderChanged"/>
             </StackPanel>
+
+            <!-- Раздел плейлиста (виден в режиме «Плейлист»): раскладка
+                 папки + пауза между видео. -->
+            <Border x:Name="PlaylistSection" IsVisible="False"
+                    Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1" CornerRadius="8" Padding="12,10">
+                <StackPanel Spacing="6">
+                    <TextBlock Text="Плейлист" FontWeight="SemiBold"/>
+                    <CheckBox x:Name="PlaylistPerItemCheck"
+                              Content="Отдельная папка каждому видео (NNN - название)"
+                              IsCheckedChanged="OnPlaylistLayoutChanged"
+                              ToolTip.Tip="Выкл — общая папка video\ audio\ subs\ thumbs\ внутри папки плейлиста, в именах файлов префикс «NNN - »."/>
+                    <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto">
+                        <TextBlock Text="Пауза между видео:" VerticalAlignment="Center" Width="150"/>
+                        <TextBlock Grid.Column="1" Text="от" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <NumericUpDown x:Name="PauseMinBox" Grid.Column="2" Width="120"
+                                       Minimum="0" Maximum="600" FormatString="0"
+                                       ValueChanged="OnPauseChanged"
+                                       ToolTip.Tip="Минимум секунд паузы между видео (защита от лишних запросов к YouTube)."/>
+                        <TextBlock Grid.Column="3" Text="до" VerticalAlignment="Center" Margin="6,0,6,0"/>
+                        <NumericUpDown x:Name="PauseMaxBox" Grid.Column="4" Width="120"
+                                       Minimum="0" Maximum="600" FormatString="0"
+                                       ValueChanged="OnPauseChanged"
+                                       ToolTip.Tip="Максимум секунд паузы; между видео выжидаётся случайное число из диапазона."/>
+                        <TextBlock Grid.Column="5" Text="секунд (0 — без паузы)"
+                                   VerticalAlignment="Center" Margin="6,0,0,0" FontSize="12"/>
+                    </Grid>
+                </StackPanel>
+            </Border>
 
             <!-- Раздел видео: карточка (заголовок + качество + контейнер) -->
             <Border x:Name="VideoSection" IsVisible="False"
@@ -152,17 +196,22 @@
             </Border>
         </StackPanel>
 
-        <!-- Вывод yt-dlp + прогресс -->
-        <Grid Grid.Row="2" RowDefinitions="*,Auto">
+        <!-- Вывод yt-dlp + прогресс + статус плейлиста -->
+        <Grid Grid.Row="3" RowDefinitions="*,Auto,Auto">
             <TextBox x:Name="OutputBox" Grid.Row="0" IsReadOnly="True" AcceptsReturn="True"
                      FontFamily="Cascadia Mono, Consolas, DejaVu Sans Mono, monospace"
                      FontSize="12" TextWrapping="NoWrap"
                      TextChanged="OnOutputTextChanged"/>
             <ProgressBar x:Name="ProgressBar" Grid.Row="1" Maximum="100" Margin="0,8,0,0"/>
+            <!-- Статус плейлиста: «Плейлист «имя» — видео i/N, скачано X,
+                 пропущено Y», отсчёт паузы с тем же прогрессом;
+                 в режиме «Видео» скрыт. -->
+            <TextBlock x:Name="PlaylistStatusText" Grid.Row="2" IsVisible="False"
+                       FontSize="12" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
         </Grid>
 
         <!-- Кнопки («Скачать» выключена, пока заказ пуст) -->
-        <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8"
+        <StackPanel Grid.Row="4" Orientation="Horizontal" Spacing="8"
                     Margin="0,12,0,0" HorizontalAlignment="Right">
             <Button x:Name="StartButton" Classes="accent" Content="Скачать" MinWidth="130"
                     IsEnabled="False" Click="OnStartClick"/>

@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace YtDm.Core;
 
 /// <summary>
@@ -29,28 +31,82 @@ public static class YtDlpArgsBuilder
     /// пишутся тем же прогоном (файл рядом с видео либо в subs\ плюс
     /// встроенные в видео).
     /// </summary>
-    public static IReadOnlyList<Run> BuildRuns(DownloadOrder order, string downloadsFolder)
+    public static IReadOnlyList<Run> BuildRuns(DownloadOrder order, string downloadsFolder) =>
+        BuildRunsCore(order, sub => OutputTemplate(downloadsFolder, sub), noPlaylist: true);
+
+    /// <summary>
+    /// Прогоны режима плейлиста: для ОДНОГО элемента — все выбранные
+    /// артефакты. Раскладка (а) общий пул:
+    /// <c>playlists\&lt;имя&gt;\&lt;video|audio|subs|thumbs&gt;\NNN - %(title)s.%(ext)s</c>
+    /// (префикс «NNN - » в именах файлов; ширина индекса — по числу
+    /// элементов, минимум 2 разряда); раскладка (б) папка на элемент:
+    /// <c>playlists\&lt;имя&gt;\&lt;NNN - название&gt;\%(title)s.%(ext)s</c> — всё
+    /// для видео в одной папке (галочка «В папку с видео» игнорируется —
+    /// субтитры всегда в папке элемента). В именах файлов нет [id] —
+    /// индекс защищает от повторов.
+    /// </summary>
+    public static IReadOnlyList<Run> BuildPlaylistRuns(
+        DownloadOrder order,
+        string playlistFolder,
+        PlaylistItem item,
+        int indexWidth,
+        bool perItemFolders)
+    {
+        Func<string, string> templateFor;
+        if (perItemFolders)
+        {
+            var folder = Path.Combine(playlistFolder, ItemFolderName(item, indexWidth));
+            templateFor = _ => Path.Combine(folder, "%(title)s.%(ext)s");
+        }
+        else
+        {
+            var prefix =
+                $"{item.Index.ToString(CultureInfo.InvariantCulture).PadLeft(indexWidth, '0')} - ";
+            templateFor = sub => Path.Combine(playlistFolder, sub, prefix + "%(title)s.%(ext)s");
+        }
+
+        return BuildRunsCore(order, templateFor, noPlaylist: false);
+    }
+
+    /// <summary>
+    /// Имя папки элемента (раскладка б): «NNN - название» (санитизированное,
+    /// пусто — id видео).
+    /// </summary>
+    public static string ItemFolderName(PlaylistItem item, int indexWidth) =>
+        $"{item.Index.ToString(CultureInfo.InvariantCulture).PadLeft(indexWidth, '0')} - " +
+        (PlaylistFolder.Sanitize(item.Title) ?? item.VideoId);
+
+    /// <summary>Собирает прогоны по выбранным предметам (общее ядро режимов).</summary>
+    /// <param name="noPlaylist">
+    /// Режим «Видео»: <c>--no-playlist</c> во всех прогонах — смешанная ссылка
+    /// (watch?v=X&amp;list=Y) не должна тянуть весь плейлист (дизайн 22.12.2026).
+    /// В цикле плейлиста флажок не нужен: там прямые ссылки на видео.
+    /// </param>
+    private static IReadOnlyList<Run> BuildRunsCore(
+        DownloadOrder order,
+        Func<string, string> templateFor,
+        bool noPlaylist)
     {
         var runs = new List<Run>();
 
         if (order.Items.HasFlag(OrderItems.Video))
         {
-            runs.Add(new Run("video", "Видео", BuildVideo(order, downloadsFolder)));
+            runs.Add(new Run("video", "Видео", BuildVideo(order, templateFor, noPlaylist)));
         }
 
         if (order.Items.HasFlag(OrderItems.Audio))
         {
-            runs.Add(new Run("audio", "Аудио", BuildAudio(order, downloadsFolder)));
+            runs.Add(new Run("audio", "Аудио", BuildAudio(order, templateFor, noPlaylist)));
         }
 
         if (order.Items.HasFlag(OrderItems.Subs) && !order.Items.HasFlag(OrderItems.Video))
         {
-            runs.Add(new Run("subs", "Субтитры", BuildSubs(order, downloadsFolder)));
+            runs.Add(new Run("subs", "Субтитры", BuildSubs(order, templateFor, noPlaylist)));
         }
 
         if (order.Items.HasFlag(OrderItems.Thumb))
         {
-            runs.Add(new Run("thumbs", "Превью", BuildThumb(order, downloadsFolder)));
+            runs.Add(new Run("thumbs", "Превью", BuildThumb(order, templateFor, noPlaylist)));
         }
 
         return runs;
@@ -61,9 +117,12 @@ public static class YtDlpArgsBuilder
     /// если выбраны, — в том же прогоне (отдельный файл рядом с видео либо
     /// в subs\ плюс встроенные в видео: --write-subs --embed-subs).
     /// </summary>
-    private static List<string> BuildVideo(DownloadOrder order, string downloadsFolder)
+    private static List<string> BuildVideo(
+        DownloadOrder order,
+        Func<string, string> templateFor,
+        bool noPlaylist)
     {
-        var args = BaseArgs();
+        var args = BaseArgs(noPlaylist);
 
         args.Add("-f");
         args.Add(VideoFormat(order.MaxHeight));
@@ -82,7 +141,7 @@ public static class YtDlpArgsBuilder
 
         args.Add("--add-metadata");
         args.Add("-o");
-        args.Add(OutputTemplate(downloadsFolder, "video"));
+        args.Add(templateFor("video"));
 
         // Субтитры при видео — отдельным файлом (помимо встраивания в видео).
         // Штатный механизм yt-dlp: второй -o с типом subtitle: — прогон тот
@@ -92,21 +151,25 @@ public static class YtDlpArgsBuilder
         // Галочка «В папку с видео» (вкл. по умолчанию): файл в video\ рядом
         // с видео; выключена — в subs\. Язык в шаблон не включаем — yt-dlp
         // сам дописывает .<lang> перед расширением (иначе при нескольких
-        // языках файлы затрутся).
+        // языках файлы затрутся). В раскладке (б) templateFor игнорирует
+        // папку — сабы всегда в папке элемента.
         if (order.Items.HasFlag(OrderItems.Subs))
         {
             var subsFolder = order.SubsInVideoFolder ? "video" : "subs";
             args.Add("-o");
-            args.Add("subtitle:" + OutputTemplate(downloadsFolder, subsFolder));
+            args.Add("subtitle:" + templateFor(subsFolder));
         }
 
         return args;
     }
 
     /// <summary>Аудио: перекодирование в выбранный формат либо «как есть» (bestaudio).</summary>
-    private static List<string> BuildAudio(DownloadOrder order, string downloadsFolder)
+    private static List<string> BuildAudio(
+        DownloadOrder order,
+        Func<string, string> templateFor,
+        bool noPlaylist)
     {
-        var args = BaseArgs();
+        var args = BaseArgs(noPlaylist);
 
         if (order.AudioFormat is { } audioFormat)
         {
@@ -128,25 +191,31 @@ public static class YtDlpArgsBuilder
         }
 
         args.Add("-o");
-        args.Add(OutputTemplate(downloadsFolder, "audio"));
+        args.Add(templateFor("audio"));
         return args;
     }
 
     /// <summary>Субтитры отдельным файлом (когда видео не выбрано).</summary>
-    private static List<string> BuildSubs(DownloadOrder order, string downloadsFolder)
+    private static List<string> BuildSubs(
+        DownloadOrder order,
+        Func<string, string> templateFor,
+        bool noPlaylist)
     {
-        var args = BaseArgs();
+        var args = BaseArgs(noPlaylist);
         args.Add("--skip-download");
         AddSubsArgs(args, order);
         args.Add("-o");
-        args.Add(OutputTemplate(downloadsFolder, "subs"));
+        args.Add(templateFor("subs"));
         return args;
     }
 
     /// <summary>Превью: --write-thumbnail (+ конвертация, если выбрана).</summary>
-    private static List<string> BuildThumb(DownloadOrder order, string downloadsFolder)
+    private static List<string> BuildThumb(
+        DownloadOrder order,
+        Func<string, string> templateFor,
+        bool noPlaylist)
     {
-        var args = BaseArgs();
+        var args = BaseArgs(noPlaylist);
         args.Add("--skip-download");
         args.Add("--write-thumbnail");
         if (order.ThumbFormat is { } thumbFormat)
@@ -155,18 +224,32 @@ public static class YtDlpArgsBuilder
             args.Add(thumbFormat);
         }
         args.Add("-o");
-        args.Add(OutputTemplate(downloadsFolder, "thumbs"));
+        args.Add(templateFor("thumbs"));
         return args;
     }
 
-    /// <summary>Аргументы, общие для всех прогонов скачивания (как в старом батнике).</summary>
-    private static List<string> BaseArgs() =>
-    [
-        "--newline",
-        // Безопасные для Windows имена файлов (IDEAS #9): недопустимые
-        // символы (например, «:» из названия видео) заменяются на «_».
-        "--windows-filenames",
-    ];
+    /// <summary>
+    /// Аргументы, общие для всех прогонов скачивания (как в старом батнике).
+    /// <paramref name="noPlaylist"/> — режим «Видео»: <c>--no-playlist</c>
+    /// (смешанная ссылка не тянет плейлист; для прямой ссылки на видео —
+    /// no-op).
+    /// </summary>
+    private static List<string> BaseArgs(bool noPlaylist)
+    {
+        var args = new List<string>
+        {
+            "--newline",
+            // Безопасные для Windows имена файлов (IDEAS #9): недопустимые
+            // символы (например, «:» из названия видео) заменяются на «_».
+            "--windows-filenames",
+        };
+        if (noPlaylist)
+        {
+            args.Add("--no-playlist");
+        }
+
+        return args;
+    }
 
     /// <summary>
     /// Пресет <c>-f</c> по высоте: максимум или <c>bestvideo[height&lt;=N]+bestaudio/...</c>.

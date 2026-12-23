@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 
 namespace YtDm.Core;
 
@@ -6,10 +7,34 @@ namespace YtDm.Core;
 /// Действия верхнего уровня: разрешение инструментов, сборка прогонов заказа,
 /// создание подпапок загрузок, запуск yt-dlp по одному процессу на предмет ×
 /// ссылку (ошибка одного прогона не прерывает остальные). Порт логики старого
-/// меню (пресеты и пути).
+/// меню (пресеты и пути). Плюс режим плейлиста (0.2.0): анализ ссылки
+/// (<see cref="AnalyzePlaylistAsync"/>) и цикл скачивания по элементам
+/// (<see cref="RunPlaylistAsync"/>) с паузами, пропусками и статусом.
 /// </summary>
 public sealed class DownloadService(AppSettings settings)
 {
+    /// <summary>
+    /// Разделитель полей flat-вывода <c>--print</c>. Выбран так, чтобы почти
+    /// никогда не встречаться в названиях (проверено на yt-dlp 2026.12.18);
+    /// если всё же встретится — название собирается из средних полей.
+    /// </summary>
+    private const string FlatDelimiter = "<|>";
+
+    /// <summary>
+    /// Шаблон flat-печатных полей: индекс, id, название, длительность,
+    /// название плейлиста, число элементов. Первые два и последние три поля
+    /// фиксированы; название — всё между ними (см. <see cref="ParseFlatLines"/>).
+    /// </summary>
+    private const string FlatPrintTemplate =
+        "%(playlist_index)s" + FlatDelimiter + "%(id)s" + FlatDelimiter +
+        "%(title)s" + FlatDelimiter + "%(duration)s" + FlatDelimiter +
+        "%(playlist_title)s" + FlatDelimiter + "%(playlist_count)s";
+
+    // Кэш анализа плейлиста: одна запись (последний URL → результат).
+    // Повторный запуск того же плейлиста (и поиск субтитров у первого видео)
+    // не гоняет yt-dlp заново.
+    private string? _cachedPlaylistUrl;
+    private PlaylistInfo? _cachedPlaylist;
     /// <summary>Папка загрузок: из настроек либо дефолтная системная.</summary>
     public string DownloadsDirectory => AppPaths.ResolveDownloadsDirectory(settings);
 
@@ -75,6 +100,283 @@ public sealed class DownloadService(AppSettings settings)
         }
 
         return failed;
+    }
+
+    /// <summary>
+    /// Анализирует ссылку на плейлист: <c>--flat-playlist --print</c> —
+    /// список элементов без скачивания (быстро даже для сотен видео).
+    /// Смешанная ссылка нормализуется в <c>/playlist?list=Y</c> (flat-режим
+    /// игнорирует <c>v</c> — проверено). Результат кэшируется: повторный
+    /// вызов с тем же URL не запускает yt-dlp.
+    /// </summary>
+    /// <remarks>
+    /// Код выхода yt-dlp при flat-анализе может быть ненулевым даже при
+    /// валидном выводе (предупреждения о скрытых недоступных видео) — строки
+    /// разбираются независимо от кода; ошибка — только если не удалось
+    /// разобрать ни одного элемента (WL/LL, приватный плейлист и т.п.), и
+    /// тогда сообщение включает ERROR-строки вывода.
+    /// </remarks>
+    /// <param name="url">Ссылка на плейлист (или смешанная ссылка).</param>
+    /// <param name="cancellationToken">Отмена.</param>
+    /// <exception cref="YtDmException">Плейлист не найден / доступ закрыт.</exception>
+    public async Task<PlaylistInfo> AnalyzePlaylistAsync(
+        string url,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            throw new ArgumentException("Ссылка пуста.", nameof(url));
+        }
+
+        var normalized = LinkClassifier.NormalizeToPlaylistUrl(url);
+        if (_cachedPlaylist is not null &&
+            string.Equals(_cachedPlaylistUrl, normalized, StringComparison.Ordinal))
+        {
+            return _cachedPlaylist;
+        }
+
+        var location = YtDlpLocator.Locate()
+            ?? throw new YtDmException(
+                "yt-dlp не найден. Ожидаемые места: каталог инструментов приложения " +
+                $"({AppPaths.ToolsDirectory}) или tools\\ репозитория. Установите инструменты.");
+
+        var lines = new List<string>();
+        var gate = new object();
+        var exitCode = await YtDlpRunner.RunAsync(
+            location.ExePath,
+            ["--flat-playlist", "--print", FlatPrintTemplate, normalized],
+            line => { lock (gate) { lines.Add(line); } },
+            location.ToolsDirectory,
+            cancellationToken);
+
+        var items = ParseFlatLines(lines, out var playlistTitle);
+        if (items.Count == 0)
+        {
+            var errors = lines
+                .Where(l => l.Contains("ERROR", StringComparison.OrdinalIgnoreCase))
+                .Select(l => l.Trim())
+                .Take(3)
+                .ToList();
+            var detail = errors.Count > 0
+                ? string.Join(" ", errors)
+                : $"код выхода yt-dlp {exitCode}";
+            throw new YtDmException($"Не удалось проанализировать плейлист: {detail}");
+        }
+
+        var info = new PlaylistInfo(
+            normalized,
+            LinkClassifier.ExtractPlaylistId(normalized) ?? "",
+            playlistTitle ?? "",
+            items);
+
+        _cachedPlaylist = info;
+        _cachedPlaylistUrl = normalized;
+        return info;
+    }
+
+    /// <summary>
+    /// Скачивает плейлист: по элементу — все выбранные прогны заказа
+    /// (видео → аудио → сабы → превью), затем следующий элемент. Элементы
+    /// YouTube — прямыми ссылками <c>watch?v=id</c> (без повторной
+    /// экстракции плейлиста на каждый прогон — критично для длинных
+    /// плейлистов); не-YouTube — исходной ссылкой + <c>--playlist-items N</c>.
+    /// Элемент с ошибкой — предупреждение в лог и продолжение; в конце —
+    /// сводка «скачано X/N, пропущено Y».
+    /// </summary>
+    /// <param name="order">Заказ (одна ссылка — на плейлист; параметры — общие).</param>
+    /// <param name="onLine">Колбэк строк вывода yt-dlp (фоновые потоки!).</param>
+    /// <param name="onStatus">
+    /// Колбэк статуса («Плейлист «имя» — видео i/N, скачано X, пропущено Y»,
+    /// отсчёт паузы с тем же прогрессом, «— готово: скачано X, пропущено Y»);
+    /// фоновые потоки — GUI маралится сам.
+    /// </param>
+    /// <param name="cancellationToken">Отмена (прерывает и паузы).</param>
+    /// <exception cref="YtDmException">Плейлист не найден / анализ не удался.</exception>
+    public async Task<PlaylistRunSummary> RunPlaylistAsync(
+        DownloadOrder order,
+        Action<string>? onLine = null,
+        Action<string>? onStatus = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (order.Urls.Count != 1)
+        {
+            throw new ArgumentException(
+                "Для плейлиста ожидается одна ссылка.", nameof(order));
+        }
+
+        if (order.Items == OrderItems.None)
+        {
+            throw new ArgumentException("В заказе не выбрано ни одного предмета.", nameof(order));
+        }
+
+        var playlist = await AnalyzePlaylistAsync(order.Urls[0], cancellationToken);
+        var playlistFolder = PlaylistFolder.ResolveFolder(DownloadsDirectory, playlist);
+        var location = YtDlpLocator.Locate()
+            ?? throw new YtDmException(
+                "yt-dlp не найден. Ожидаемые места: каталог инструментов приложения " +
+                $"({AppPaths.ToolsDirectory}) или tools\\ репозитория. Установите инструменты.");
+
+        // Ширина индекса в именах файлов — по числу элементов плейлиста
+        // (минимум 2 разряда: 5 элементов → «01»…«05», 198 → «001»…«198»).
+        var indexWidth = Math.Max(2, playlist.Items.Count.ToString(CultureInfo.InvariantCulture).Length);
+        var isYouTube = LinkClassifier.IsYouTubeUrl(playlist.Url);
+
+        // Для статуса — имя папки плейлиста (всегда осмысленное:
+        // санитизированное название либо заглушка «Плейлист <дата>»).
+        var statusName = Path.GetFileName(playlistFolder);
+
+        var downloaded = 0;
+        var skipped = 0;
+
+        for (var i = 0; i < playlist.Items.Count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var item = playlist.Items[i];
+
+            // Статус элемента с накопительным прогрессом: сколько уже
+            // обработано (скачано/пропущено) — виден всё время загрузки.
+            var progress =
+                $"видео {item.Index}/{playlist.Items.Count}, " +
+                $"скачано {downloaded}, пропущено {skipped}";
+            onStatus?.Invoke($"Плейлист «{statusName}» — {progress}");
+
+            // Пауза между видео (после первого не нужна): случайная из
+            // [min; max], видна в статусе, отменяется.
+            if (i > 0 && settings.PlaylistPauseMax > 0)
+            {
+                var min = Math.Max(0, settings.PlaylistPauseMin);
+                var max = Math.Max(min, settings.PlaylistPauseMax);
+                var seconds = Random.Shared.Next(min, max + 1);
+                for (var remaining = seconds; remaining > 0; remaining--)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    onStatus?.Invoke(
+                        $"Плейлист «{statusName}» — пауза {remaining} с, {progress}");
+                    await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
+                }
+
+                // После паузы — снова статус элемента: при долгой загрузке
+                // статус не должен оставаться на «пауза 1 с».
+                onStatus?.Invoke($"Плейлист «{statusName}» — {progress}");
+            }
+
+            var runs = YtDlpArgsBuilder.BuildPlaylistRuns(
+                order, playlistFolder, item, indexWidth, settings.PlaylistPerItemFolders);
+
+            // Папки под артефакты — сразу (yt-dlp создаёт сам, но лучше
+            // гарантированно; CreateDirectory идемпотентен).
+            var itemFolder = settings.PlaylistPerItemFolders
+                ? Path.Combine(playlistFolder, YtDlpArgsBuilder.ItemFolderName(item, indexWidth))
+                : null;
+            foreach (var run in runs)
+            {
+                Directory.CreateDirectory(itemFolder ?? Path.Combine(playlistFolder, run.Folder));
+            }
+
+            // Ссылка на элемент: YouTube — прямая watch?v=id (без
+            // --playlist-items: не экстрактировать плейлист каждый прогон);
+            // прочие платформы — исходная ссылка + --playlist-items N.
+            string itemUrl;
+            List<string> extraArgs = [];
+            if (isYouTube && item.VideoId.Length > 0)
+            {
+                itemUrl = $"https://www.youtube.com/watch?v={item.VideoId}";
+            }
+            else
+            {
+                itemUrl = playlist.Url;
+                extraArgs.Add("--playlist-items");
+                extraArgs.Add(item.Index.ToString(CultureInfo.InvariantCulture));
+            }
+
+            var anyRunOk = false;
+            foreach (var run in runs)
+            {
+                onLine?.Invoke(
+                    $"=== видео {item.Index}/{playlist.Items.Count}: {item.Title} — {run.Title} ===");
+
+                var args = new List<string>(run.Args);
+                args.AddRange(extraArgs);
+                args.Add(itemUrl);
+
+                var exitCode = await YtDlpRunner.RunAsync(
+                    location.ExePath, args, onLine, location.ToolsDirectory, cancellationToken);
+                if (exitCode == 0)
+                {
+                    anyRunOk = true;
+                }
+            }
+
+            if (anyRunOk)
+            {
+                downloaded++;
+            }
+            else
+            {
+                skipped++;
+                onLine?.Invoke(
+                    $"⚠ Видео {item.Index} пропущено (ошибка yt-dlp): {item.Title}");
+            }
+        }
+
+        onStatus?.Invoke(
+            $"Плейлист «{statusName}» — готово: скачано {downloaded}, пропущено {skipped}");
+        return new PlaylistRunSummary(downloaded, skipped);
+    }
+
+    /// <summary>
+    /// Разбирает строки flat-вывода в элементы. Строка — поля через
+    /// <see cref="FlatDelimiter"/>: первые два фиксированы (индекс, id),
+    /// последние три — длительность, название плейлиста, число элементов;
+    /// название — всё между ними (склейка средних полей, если разделитель
+    /// встретился в названии). Служебные строки (WARNING и т.п.) без
+    /// разделителя отбрасываются. Непарсящийся индекс заменяется
+    /// порядковым номером строки.
+    /// </summary>
+    /// <param name="lines">Все строки stdout+stderr анализа.</param>
+    /// <param name="playlistTitle">Название плейлиста из первой строки (null — нет).</param>
+    private static List<PlaylistItem> ParseFlatLines(
+        List<string> lines,
+        out string? playlistTitle)
+    {
+        var items = new List<PlaylistItem>();
+        playlistTitle = null;
+        var fallbackIndex = 1;
+
+        foreach (var line in lines)
+        {
+            var parts = line.Split(FlatDelimiter);
+            if (parts.Length < 5)
+            {
+                continue;
+            }
+
+            var id = parts[1].Trim();
+            if (id.Length == 0)
+            {
+                continue;
+            }
+
+            var index = int.TryParse(parts[0].Trim(), out var parsed) ? parsed : fallbackIndex;
+            var title = string.Join(FlatDelimiter, parts[2..^3]).Trim();
+            var duration = parts[^3].Trim();
+
+            var rawTitle = parts[^4].Trim();
+            if (playlistTitle is null && rawTitle.Length > 0 && rawTitle != "NA")
+            {
+                playlistTitle = rawTitle;
+            }
+
+            items.Add(new PlaylistItem(
+                index,
+                id,
+                title.Length > 0 ? title : id,
+                duration.Length > 0 && duration != "NA" ? duration : null));
+
+            fallbackIndex++;
+        }
+
+        return items;
     }
 
     /// <summary>
