@@ -181,19 +181,25 @@ public sealed class DownloadService(AppSettings settings)
     /// экстракции плейлиста на каждый прогон — критично для длинных
     /// плейлистов); не-YouTube — исходной ссылкой + <c>--playlist-items N</c>.
     /// Элемент с ошибкой — предупреждение в лог и продолжение; в конце —
-    /// сводка «скачано X/N, пропущено Y».
+    /// сводка «скачано X/M, пропущено Y».
     /// </summary>
     /// <param name="order">Заказ (одна ссылка — на плейлист; параметры — общие).</param>
+    /// <param name="selection">
+    /// Выбор элементов (0.2.1): скачиваются только выбранные; имена файлов
+    /// и папки — по исходному номеру элемента, прогресс «видео i/M» и
+    /// сводка — по числу выбранных M. <c>null</c> — весь плейлист.
+    /// </param>
     /// <param name="onLine">Колбэк строк вывода yt-dlp (фоновые потоки!).</param>
     /// <param name="onStatus">
-    /// Колбэк статуса («Плейлист «имя» — видео i/N, скачано X, пропущено Y»,
+    /// Колбэк статуса («Плейлист «имя» — видео i/M, скачано X, пропущено Y»,
     /// отсчёт паузы с тем же прогрессом, «— готово: скачано X, пропущено Y»);
     /// фоновые потоки — GUI маралится сам.
     /// </param>
     /// <param name="cancellationToken">Отмена (прерывает и паузы).</param>
-    /// <exception cref="YtDmException">Плейлист не найден / анализ не удался.</exception>
+    /// <exception cref="YtDmException">Плейлист не найден / анализ не удался / выбор пуст.</exception>
     public async Task<PlaylistRunSummary> RunPlaylistAsync(
         DownloadOrder order,
+        PlaylistSelection? selection,
         Action<string>? onLine = null,
         Action<string>? onStatus = null,
         CancellationToken cancellationToken = default)
@@ -216,6 +222,15 @@ public sealed class DownloadService(AppSettings settings)
                 "yt-dlp не найден. Ожидаемые места: каталог инструментов приложения " +
                 $"({AppPaths.ToolsDirectory}) или tools\\ репозитория. Установите инструменты.");
 
+        // Элементы к скачиванию: выбор (0.2.1) либо весь плейлист. Имена
+        // файлов и папок — по исходному номеру элемента (indexWidth ниже —
+        // по полному плейлисту), прогресс и сводка — по их числу.
+        var items = selection?.Select(playlist.Items) ?? playlist.Items;
+        if (items.Count == 0)
+        {
+            throw new YtDmException("В выборке плейлиста не выбрано ни одного элемента.");
+        }
+
         // Ширина индекса в именах файлов — по числу элементов плейлиста
         // (минимум 2 разряда: 5 элементов → «01»…«05», 198 → «001»…«198»).
         var indexWidth = Math.Max(2, playlist.Items.Count.ToString(CultureInfo.InvariantCulture).Length);
@@ -228,15 +243,15 @@ public sealed class DownloadService(AppSettings settings)
         var downloaded = 0;
         var skipped = 0;
 
-        for (var i = 0; i < playlist.Items.Count; i++)
+        for (var i = 0; i < items.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var item = playlist.Items[i];
+            var item = items[i];
 
             // Статус элемента с накопительным прогрессом: сколько уже
             // обработано (скачано/пропущено) — виден всё время загрузки.
             var progress =
-                $"видео {item.Index}/{playlist.Items.Count}, " +
+                $"видео {i + 1}/{items.Count}, " +
                 $"скачано {downloaded}, пропущено {skipped}";
             onStatus?.Invoke($"Плейлист «{statusName}» — {progress}");
 
@@ -293,7 +308,7 @@ public sealed class DownloadService(AppSettings settings)
             foreach (var run in runs)
             {
                 onLine?.Invoke(
-                    $"=== видео {item.Index}/{playlist.Items.Count}: {item.Title} — {run.Title} ===");
+                    $"=== видео {i + 1}/{items.Count}: {item.Title} — {run.Title} ===");
 
                 var args = new List<string>(run.Args);
                 args.AddRange(extraArgs);
@@ -314,6 +329,8 @@ public sealed class DownloadService(AppSettings settings)
             else
             {
                 skipped++;
+                // Исходный номер элемента — совпадает с префиксом имени
+                // файла (пропущенный NNN виден в папке).
                 onLine?.Invoke(
                     $"⚠ Видео {item.Index} пропущено (ошибка yt-dlp): {item.Title}");
             }
@@ -361,7 +378,9 @@ public sealed class DownloadService(AppSettings settings)
             var title = string.Join(FlatDelimiter, parts[2..^3]).Trim();
             var duration = parts[^3].Trim();
 
-            var rawTitle = parts[^4].Trim();
+            // Название плейлиста — второе поле с конца (последние три:
+            // длительность ^3, название плейлиста ^2, число элементов ^1).
+            var rawTitle = parts[^2].Trim();
             if (playlistTitle is null && rawTitle.Length > 0 && rawTitle != "NA")
             {
                 playlistTitle = rawTitle;

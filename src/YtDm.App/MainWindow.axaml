@@ -1,224 +1,325 @@
 ﻿<Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:YtDm.App"
         x:Class="YtDm.App.MainWindow"
         Title="YtDm" Width="920" Height="700" MinWidth="720" MinHeight="520"
-        WindowStartupLocation="CenterScreen">
-    <Grid Margin="16" RowDefinitions="Auto,Auto,Auto,*,Auto">
+        WindowStartupLocation="CenterScreen" KeyDown="OnWindowKeyDown">
+    <!-- Внешний Grid без Margin: поверх контента — затемнение (scrim) и
+         выдвижной ящик выбора элементов плейлиста (0.2.1). -->
+    <Grid>
+        <Grid Margin="16" RowDefinitions="Auto,Auto,Auto,*,Auto">
 
-        <!-- Ссылка + режим (Видео/Плейлист): поведение задаёт режим, а не форма ссылки -->
-        <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,8">
-            <TextBlock Text="Ссылка:" VerticalAlignment="Center" Width="150"/>
-            <TextBox x:Name="UrlBox" Grid.Column="1" PlaceholderText="Вставь ссылку на видео"
-                     TextChanged="OnUrlTextChanged"/>
-            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="12" Margin="16,0,0,0"
-                        VerticalAlignment="Center">
-                <TextBlock Text="Режим:" VerticalAlignment="Center"/>
-                <RadioButton x:Name="VideoModeRadio" Content="Видео" GroupName="Mode"
-                             IsChecked="True" IsCheckedChanged="OnModeChanged"
-                             ToolTip.Tip="Одиночное видео. Смешанная ссылка (видео + плейлист) — только видео."/>
-                <RadioButton x:Name="PlaylistModeRadio" Content="Плейлист" GroupName="Mode"
-                             IsCheckedChanged="OnModeChanged"
-                             ToolTip.Tip="Весь плейлист по элементам: папка playlists\имя, паузы, индекс в именах файлов."/>
+            <!-- Ссылка + режим (Видео/Плейлист): поведение задаёт режим, а не форма ссылки -->
+            <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,8">
+                <TextBlock Text="Ссылка:" VerticalAlignment="Center" Width="150"/>
+                <TextBox x:Name="UrlBox" Grid.Column="1" PlaceholderText="Вставь ссылку на видео"
+                         TextChanged="OnUrlTextChanged"/>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="12" Margin="16,0,0,0"
+                            VerticalAlignment="Center">
+                    <TextBlock Text="Режим:" VerticalAlignment="Center"/>
+                    <RadioButton x:Name="VideoModeRadio" Content="Видео" GroupName="Mode"
+                                 IsChecked="True" IsCheckedChanged="OnModeChanged"
+                                 ToolTip.Tip="Одиночное видео. Смешанная ссылка (видео + плейлист) — только видео."/>
+                    <RadioButton x:Name="PlaylistModeRadio" Content="Плейлист" GroupName="Mode"
+                                 IsCheckedChanged="OnModeChanged"
+                                 ToolTip.Tip="Весь плейлист по элементам: папка playlists\имя, паузы, индекс в именах файлов."/>
+                </StackPanel>
+            </Grid>
+
+            <!-- Подсказка режима (смешанные ссылки): некритичная, не блокирует. -->
+            <TextBlock x:Name="ModeHintText" Grid.Row="1" IsVisible="False" FontSize="12"
+                       Foreground="#B45309" TextWrapping="Wrap" Margin="150,-4,0,8"/>
+
+            <!-- Заказ: галочки артефактов + раздел плейлиста + раскрывающиеся разделы настроек -->
+            <StackPanel Grid.Row="2" Margin="0,0,0,8" Spacing="8">
+                <TextBlock Text="Что скачать:" FontWeight="SemiBold"/>
+                <StackPanel Orientation="Horizontal" Spacing="20">
+                    <CheckBox x:Name="VideoCheck" Content="Видео"
+                              IsCheckedChanged="OnOrderChanged"/>
+                    <CheckBox x:Name="AudioCheck" Content="Аудио"
+                              IsCheckedChanged="OnOrderChanged"/>
+                    <CheckBox x:Name="SubsCheck" Content="Субтитры"
+                              IsCheckedChanged="OnOrderChanged"/>
+                    <CheckBox x:Name="ThumbCheck" Content="Превью"
+                              IsCheckedChanged="OnOrderChanged"/>
+                </StackPanel>
+
+                <!-- Карусель режимов: в одной ячейке — раздел плейлиста; при
+                     смене режима он скользит, а карусель одновременно
+                     раскрывается/сворачивается по высоте (анимация — в
+                     code-behind). ClipToBounds — выезжающая карточка не
+                     рисует поверх соседних разделов. Раздел видео вынесен
+                     ниже (он общий для режимов). -->
+                <Grid x:Name="ModeSectionsGrid" ClipToBounds="True">
+                <!-- Раздел плейлиста (виден в режиме «Плейлист»): раскладка
+                     папки + пауза между видео. -->
+                <Border x:Name="PlaylistSection" IsVisible="False"
+                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1" CornerRadius="8" Padding="12,10">
+                    <Border.RenderTransform>
+                        <TranslateTransform/>
+                    </Border.RenderTransform>
+                    <StackPanel Spacing="6">
+                        <!-- Заголовок с кнопкой предзагрузки (0.2.1): анализ
+                             плейлиста и ящик элементов для выбора. -->
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Text="Плейлист" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <Button x:Name="PrefetchButton" Grid.Column="1" Content="Предзагрузить список"
+                                    IsEnabled="False" Click="OnPrefetchClick"
+                                    ToolTip.Tip="Загрузить список элементов плейлиста, чтобы отметить, что скачивать."/>
+                        </Grid>
+                        <CheckBox x:Name="PlaylistPerItemCheck"
+                                  Content="Отдельная папка каждому видео (NNN - название)"
+                                  IsCheckedChanged="OnPlaylistLayoutChanged"
+                                  ToolTip.Tip="Выкл — общая папка video\ audio\ subs\ thumbs\ внутри папки плейлиста, в именах файлов префикс «NNN - »."/>
+                        <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto">
+                            <TextBlock Text="Пауза между видео:" VerticalAlignment="Center" Width="150"/>
+                            <TextBlock Grid.Column="1" Text="от" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <NumericUpDown x:Name="PauseMinBox" Grid.Column="2" Width="120"
+                                           Minimum="0" Maximum="600" FormatString="0"
+                                           ValueChanged="OnPauseChanged"
+                                           ToolTip.Tip="Минимум секунд паузы между видео (защита от лишних запросов к YouTube)."/>
+                            <TextBlock Grid.Column="3" Text="до" VerticalAlignment="Center" Margin="6,0,6,0"/>
+                            <NumericUpDown x:Name="PauseMaxBox" Grid.Column="4" Width="120"
+                                           Minimum="0" Maximum="600" FormatString="0"
+                                           ValueChanged="OnPauseChanged"
+                                           ToolTip.Tip="Максимум секунд паузы; между видео выжидаётся случайное число из диапазона."/>
+                            <TextBlock Grid.Column="5" Text="секунд (0 — без паузы)"
+                                       VerticalAlignment="Center" Margin="6,0,0,0" FontSize="12"/>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+                </Grid>
+
+                <!-- Раздел видео: карточка (заголовок + качество + контейнер).
+                     Общий для режимов: видимость — по галочке «Видео»
+                     (качество/контейнер нужны и при скачивании плейлиста),
+                     поэтому он НЕ в карусели режимов и не анимируется. -->
+                <Border x:Name="VideoSection" IsVisible="False"
+                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1" CornerRadius="8" Padding="12,10">
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="Видео" FontWeight="SemiBold"/>
+                        <Grid ColumnDefinitions="Auto,*">
+                            <TextBlock Text="Качество:" VerticalAlignment="Center" Width="150"/>
+                            <ComboBox x:Name="QualityBox" Grid.Column="1" HorizontalAlignment="Stretch"
+                                      SelectedIndex="0">
+                                <ComboBoxItem Content="Максимальное доступное"/>
+                                <ComboBoxItem Content="До 2160p (4K)"/>
+                                <ComboBoxItem Content="До 1440p (2K)"/>
+                                <ComboBoxItem Content="До 1080p (Full HD)"/>
+                                <ComboBoxItem Content="До 720p (HD)"/>
+                                <ComboBoxItem Content="До 480p"/>
+                                <ComboBoxItem Content="До 360p"/>
+                            </ComboBox>
+                        </Grid>
+                        <Grid ColumnDefinitions="Auto,*">
+                            <TextBlock Text="Контейнер видео:" VerticalAlignment="Center" Width="150"/>
+                            <ComboBox x:Name="ContainerBox" Grid.Column="1" HorizontalAlignment="Stretch"
+                                      SelectedIndex="0">
+                                <ComboBoxItem Content="Как есть"/>
+                                <ComboBoxItem Content="MP4"/>
+                                <ComboBoxItem Content="MKV"/>
+                                <ComboBoxItem Content="WEBM"/>
+                            </ComboBox>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- Раздел аудио: карточка (заголовок + формат) -->
+                <Border x:Name="AudioSection" IsVisible="False"
+                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1" CornerRadius="8" Padding="12,10">
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="Аудио" FontWeight="SemiBold"/>
+                        <Grid ColumnDefinitions="Auto,*">
+                            <TextBlock Text="Формат аудио:" VerticalAlignment="Center" Width="150"/>
+                            <ComboBox x:Name="AudioBox" Grid.Column="1" HorizontalAlignment="Stretch"
+                                      SelectedIndex="0">
+                                <ComboBoxItem Content="Как есть (без перекодирования)"/>
+                                <ComboBoxItem Content="MP3"/>
+                                <ComboBoxItem Content="M4A"/>
+                                <ComboBoxItem Content="WAV"/>
+                                <ComboBoxItem Content="FLAC"/>
+                                <ComboBoxItem Content="OPUS"/>
+                            </ComboBox>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- Раздел субтитров: карточка (тип + языки + «Найти доступные» + формат) -->
+                <Border x:Name="SubsSection" IsVisible="False"
+                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1" CornerRadius="8" Padding="12,10">
+                    <StackPanel Spacing="6">
+                        <!-- Заголовок с галочкой в той же строке (без отдельной
+                             строки, окно не растёт): «В папку с видео» — вкл. по умолчанию. -->
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Text="Субтитры" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <CheckBox x:Name="SubsInVideoCheck" Grid.Column="1" Content="В папку с видео"
+                                      IsChecked="True" VerticalAlignment="Center"
+                                      ToolTip.Tip="При выборе видео + субтитров вместе файл субтитров пишется рядом с видео (папка video\); без галочки — в subs\"/>
+                        </Grid>
+                        <Grid ColumnDefinitions="Auto,*">
+                            <TextBlock Text="Тип субтитров:" VerticalAlignment="Center" Width="150"/>
+                            <ComboBox x:Name="SubsKindBox" Grid.Column="1" HorizontalAlignment="Stretch"
+                                      SelectedIndex="0">
+                                <ComboBoxItem Content="Обычные"/>
+                                <ComboBoxItem Content="Автоматические"/>
+                                <ComboBoxItem Content="Оба типа"/>
+                            </ComboBox>
+                        </Grid>
+                        <Grid ColumnDefinitions="Auto,*,Auto">
+                            <TextBlock Text="Языки субтитров:" VerticalAlignment="Center" Width="150"/>
+                            <TextBox x:Name="SubsLangBox" Grid.Column="1" PlaceholderText="ru,en"/>
+                            <Button x:Name="FindSubsButton" Grid.Column="2" Content="Найти доступные"
+                                    Margin="8,0,0,0" IsEnabled="False" Click="OnFindSubsClick"/>
+                        </Grid>
+                        <!-- Некритичное предупреждение (не блокирует): субтитров нет /
+                             среди найденных нет ни одного языка из строки юзера. -->
+                        <TextBlock x:Name="SubsWarnText" IsVisible="False" FontSize="12"
+                                   Foreground="#B45309" TextWrapping="Wrap" Margin="150,0,0,0"/>
+                        <!-- Компактный листаемый список найденных языков (НЕ на всё
+                             окно): клик по языку добавляет его в строку «ru,en». -->
+                        <ListBox x:Name="SubsListBox" MaxHeight="120" IsVisible="False"
+                                 Margin="150,0,0,0" SelectionChanged="OnSubsLangClick"/>
+                        <Grid ColumnDefinitions="Auto,*">
+                            <TextBlock Text="Формат субтитров:" VerticalAlignment="Center" Width="150"/>
+                            <ComboBox x:Name="SubFormatBox" Grid.Column="1" HorizontalAlignment="Stretch"
+                                      SelectedIndex="3">
+                                <ComboBoxItem Content="SRT"/>
+                                <ComboBoxItem Content="VTT"/>
+                                <ComboBoxItem Content="TTML"/>
+                                <ComboBoxItem Content="Best (что лучше доступно)"/>
+                            </ComboBox>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- Раздел превью: карточка (заголовок + формат) -->
+                <Border x:Name="ThumbSection" IsVisible="False"
+                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1" CornerRadius="8" Padding="12,10">
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="Превью" FontWeight="SemiBold"/>
+                        <Grid ColumnDefinitions="Auto,*">
+                            <TextBlock Text="Формат превью:" VerticalAlignment="Center" Width="150"/>
+                            <ComboBox x:Name="ThumbBox" Grid.Column="1" HorizontalAlignment="Stretch"
+                                      SelectedIndex="0">
+                                <ComboBoxItem Content="Как есть (без конвертации)"/>
+                                <ComboBoxItem Content="JPG"/>
+                                <ComboBoxItem Content="PNG"/>
+                                <ComboBoxItem Content="WEBP"/>
+                            </ComboBox>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <!-- Вывод yt-dlp + прогресс + статус плейлиста -->
+            <Grid Grid.Row="3" RowDefinitions="*,Auto,Auto">
+                <TextBox x:Name="OutputBox" Grid.Row="0" IsReadOnly="True" AcceptsReturn="True"
+                         FontFamily="Cascadia Mono, Consolas, DejaVu Sans Mono, monospace"
+                         FontSize="12" TextWrapping="NoWrap"
+                         TextChanged="OnOutputTextChanged"/>
+                <ProgressBar x:Name="ProgressBar" Grid.Row="1" Maximum="100" Margin="0,8,0,0"/>
+                <!-- Статус плейлиста: «Плейлист «имя» — видео i/N, скачано X,
+                     пропущено Y», отсчёт паузы с тем же прогрессом;
+                     в режиме «Видео» скрыт. -->
+                <TextBlock x:Name="PlaylistStatusText" Grid.Row="2" IsVisible="False"
+                           FontSize="12" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
+            </Grid>
+
+            <!-- Кнопки («Скачать» выключена, пока заказ пуст) -->
+            <StackPanel Grid.Row="4" Orientation="Horizontal" Spacing="8"
+                        Margin="0,12,0,0" HorizontalAlignment="Right">
+                <Button x:Name="StartButton" Classes="accent" Content="Скачать" MinWidth="130"
+                        IsEnabled="False" Click="OnStartClick"/>
+                <Button x:Name="CancelButton" Content="Отмена" IsEnabled="False" Click="OnCancelClick"/>
+                <Button x:Name="OpenFolderButton" Content="Открыть папку загрузок"
+                        Click="OnOpenFolderClick"/>
+                <Button x:Name="SettingsButton" Content="Настройки" Click="OnSettingsClick"/>
             </StackPanel>
         </Grid>
 
-        <!-- Подсказка режима (смешанные ссылки): некритичная, не блокирует. -->
-        <TextBlock x:Name="ModeHintText" Grid.Row="1" IsVisible="False" FontSize="12"
-                   Foreground="#B45309" TextWrapping="Wrap" Margin="150,-4,0,8"/>
+        <!-- Затемнение поверх контента; клик — закрыть ящик выбора. -->
+        <Border x:Name="Scrim" Background="#55000000" IsVisible="False"
+                PointerPressed="OnScrimPointerPressed"/>
 
-        <!-- Заказ: галочки артефактов + раздел плейлиста + раскрывающиеся разделы настроек -->
-        <StackPanel Grid.Row="2" Margin="0,0,0,8" Spacing="8">
-            <TextBlock Text="Что скачать:" FontWeight="SemiBold"/>
-            <StackPanel Orientation="Horizontal" Spacing="20">
-                <CheckBox x:Name="VideoCheck" Content="Видео"
-                          IsCheckedChanged="OnOrderChanged"/>
-                <CheckBox x:Name="AudioCheck" Content="Аудио"
-                          IsCheckedChanged="OnOrderChanged"/>
-                <CheckBox x:Name="SubsCheck" Content="Субтитры"
-                          IsCheckedChanged="OnOrderChanged"/>
-                <CheckBox x:Name="ThumbCheck" Content="Превью"
-                          IsCheckedChanged="OnOrderChanged"/>
-            </StackPanel>
+        <!-- Выдвижной ящик справа: выбор элементов плейлиста (0.2.1).
+             Выезжает/заезжает анимацией (code-behind); закрытие — ✕, Esc
+             или клик по затемнению. Фон — непрозрачная поверхность Fluent2
+             (та же, что у flyout): CardBackgroundFillColorDefault полупрозрачна
+             (в тёмной теме — 5% белого), и через панель было видно контент. -->
+        <Border x:Name="SelectionDrawer" IsVisible="False" Width="400"
+                HorizontalAlignment="Right" Margin="0,16,16,16"
+                Background="{DynamicResource AcrylicInAppFillColorDefaultBrush}"
+                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1" CornerRadius="8">
+            <Border.RenderTransform>
+                <TranslateTransform/>
+            </Border.RenderTransform>
+            <Grid Margin="14" RowDefinitions="Auto,Auto,*,Auto,Auto,Auto">
+                <!-- Заголовок: имя плейлиста и число элементов + закрытие. -->
+                <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+                    <TextBlock x:Name="DrawerTitleText" Text="Элементы" FontWeight="SemiBold"
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                    <Button x:Name="DrawerCloseButton" Grid.Column="1" Content="✕" Padding="8,2"
+                            Click="OnDrawerCloseClick" ToolTip.Tip="Закрыть (Esc)"/>
+                </Grid>
 
-            <!-- Раздел плейлиста (виден в режиме «Плейлист»): раскладка
-                 папки + пауза между видео. -->
-            <Border x:Name="PlaylistSection" IsVisible="False"
-                    Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
-                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1" CornerRadius="8" Padding="12,10">
-                <StackPanel Spacing="6">
-                    <TextBlock Text="Плейлист" FontWeight="SemiBold"/>
-                    <CheckBox x:Name="PlaylistPerItemCheck"
-                              Content="Отдельная папка каждому видео (NNN - название)"
-                              IsCheckedChanged="OnPlaylistLayoutChanged"
-                              ToolTip.Tip="Выкл — общая папка video\ audio\ subs\ thumbs\ внутри папки плейлиста, в именах файлов префикс «NNN - »."/>
-                    <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto">
-                        <TextBlock Text="Пауза между видео:" VerticalAlignment="Center" Width="150"/>
-                        <TextBlock Grid.Column="1" Text="от" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                        <NumericUpDown x:Name="PauseMinBox" Grid.Column="2" Width="120"
-                                       Minimum="0" Maximum="600" FormatString="0"
-                                       ValueChanged="OnPauseChanged"
-                                       ToolTip.Tip="Минимум секунд паузы между видео (защита от лишних запросов к YouTube)."/>
-                        <TextBlock Grid.Column="3" Text="до" VerticalAlignment="Center" Margin="6,0,6,0"/>
-                        <NumericUpDown x:Name="PauseMaxBox" Grid.Column="4" Width="120"
-                                       Minimum="0" Maximum="600" FormatString="0"
-                                       ValueChanged="OnPauseChanged"
-                                       ToolTip.Tip="Максимум секунд паузы; между видео выжидаётся случайное число из диапазона."/>
-                        <TextBlock Grid.Column="5" Text="секунд (0 — без паузы)"
-                                   VerticalAlignment="Center" Margin="6,0,0,0" FontSize="12"/>
-                    </Grid>
+                <!-- Выбрать все / снять все. -->
+                <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
+                    <Button x:Name="SelectAllButton" Content="Выбрать все" Click="OnSelectAllClick"/>
+                    <Button x:Name="ClearSelectionButton" Content="Снять все" Click="OnClearSelectionClick"/>
                 </StackPanel>
-            </Border>
 
-            <!-- Раздел видео: карточка (заголовок + качество + контейнер) -->
-            <Border x:Name="VideoSection" IsVisible="False"
-                    Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
-                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1" CornerRadius="8" Padding="12,10">
-                <StackPanel Spacing="6">
-                    <TextBlock Text="Видео" FontWeight="SemiBold"/>
-                    <Grid ColumnDefinitions="Auto,*">
-                        <TextBlock Text="Качество:" VerticalAlignment="Center" Width="150"/>
-                        <ComboBox x:Name="QualityBox" Grid.Column="1" HorizontalAlignment="Stretch"
-                                  SelectedIndex="0">
-                            <ComboBoxItem Content="Максимальное доступное"/>
-                            <ComboBoxItem Content="До 2160p (4K)"/>
-                            <ComboBoxItem Content="До 1440p (2K)"/>
-                            <ComboBoxItem Content="До 1080p (Full HD)"/>
-                            <ComboBoxItem Content="До 720p (HD)"/>
-                            <ComboBoxItem Content="До 480p"/>
-                            <ComboBoxItem Content="До 360p"/>
-                        </ComboBox>
-                    </Grid>
-                    <Grid ColumnDefinitions="Auto,*">
-                        <TextBlock Text="Контейнер видео:" VerticalAlignment="Center" Width="150"/>
-                        <ComboBox x:Name="ContainerBox" Grid.Column="1" HorizontalAlignment="Stretch"
-                                  SelectedIndex="0">
-                            <ComboBoxItem Content="Как есть"/>
-                            <ComboBoxItem Content="MP4"/>
-                            <ComboBoxItem Content="MKV"/>
-                            <ComboBoxItem Content="WEBM"/>
-                        </ComboBox>
-                    </Grid>
-                </StackPanel>
-            </Border>
+                <!-- Чек-лист элементов: «NNN. Название (длительность)».
+                     ItemsControl (не ListBox): у списка выбора нет — отметки
+                     живёт в галочках (привязка к IsSelected записи). -->
+                <ScrollViewer Grid.Row="2">
+                    <ItemsControl x:Name="ItemsList">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="local:PlaylistItemEntry">
+                                <CheckBox Content="{Binding Label}"
+                                          IsChecked="{Binding IsSelected, Mode=TwoWay}"/>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
 
-            <!-- Раздел аудио: карточка (заголовок + формат) -->
-            <Border x:Name="AudioSection" IsVisible="False"
-                    Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
-                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1" CornerRadius="8" Padding="12,10">
-                <StackPanel Spacing="6">
-                    <TextBlock Text="Аудио" FontWeight="SemiBold"/>
-                    <Grid ColumnDefinitions="Auto,*">
-                        <TextBlock Text="Формат аудио:" VerticalAlignment="Center" Width="150"/>
-                        <ComboBox x:Name="AudioBox" Grid.Column="1" HorizontalAlignment="Stretch"
-                                  SelectedIndex="0">
-                            <ComboBoxItem Content="Как есть (без перекодирования)"/>
-                            <ComboBoxItem Content="MP3"/>
-                            <ComboBoxItem Content="M4A"/>
-                            <ComboBoxItem Content="WAV"/>
-                            <ComboBoxItem Content="FLAC"/>
-                            <ComboBoxItem Content="OPUS"/>
-                        </ComboBox>
-                    </Grid>
-                </StackPanel>
-            </Border>
-
-            <!-- Раздел субтитров: карточка (тип + языки + «Найти доступные» + формат) -->
-            <Border x:Name="SubsSection" IsVisible="False"
-                    Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
-                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1" CornerRadius="8" Padding="12,10">
-                <StackPanel Spacing="6">
-                    <!-- Заголовок с галочкой в той же строке (без отдельной
-                         строки, окно не растёт): «В папку с видео» — вкл. по умолчанию. -->
+                <!-- Диапазоны: «1-10,15,20-30» → отметить в чек-листе. -->
+                <StackPanel Grid.Row="3" Margin="0,10,0,0">
                     <Grid ColumnDefinitions="*,Auto">
-                        <TextBlock Text="Субтитры" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                        <CheckBox x:Name="SubsInVideoCheck" Grid.Column="1" Content="В папку с видео"
-                                  IsChecked="True" VerticalAlignment="Center"
-                                  ToolTip.Tip="При выборе видео + субтитров вместе файл субтитров пишется рядом с видео (папка video\); без галочки — в subs\"/>
+                        <TextBox x:Name="RangeBox" PlaceholderText="Напр. 1-10,15,20-30"/>
+                        <Button x:Name="RangeApplyButton" Grid.Column="1" Content="Применить"
+                                Margin="8,0,0,0" Click="OnRangeApplyClick"
+                                ToolTip.Tip="Отметить элементы из строки: номера и диапазоны через запятую."/>
                     </Grid>
-                    <Grid ColumnDefinitions="Auto,*">
-                        <TextBlock Text="Тип субтитров:" VerticalAlignment="Center" Width="150"/>
-                        <ComboBox x:Name="SubsKindBox" Grid.Column="1" HorizontalAlignment="Stretch"
-                                  SelectedIndex="0">
-                            <ComboBoxItem Content="Обычные"/>
-                            <ComboBoxItem Content="Автоматические"/>
-                            <ComboBoxItem Content="Оба типа"/>
-                        </ComboBox>
-                    </Grid>
-                    <Grid ColumnDefinitions="Auto,*,Auto">
-                        <TextBlock Text="Языки субтитров:" VerticalAlignment="Center" Width="150"/>
-                        <TextBox x:Name="SubsLangBox" Grid.Column="1" PlaceholderText="ru,en"/>
-                        <Button x:Name="FindSubsButton" Grid.Column="2" Content="Найти доступные"
-                                Margin="8,0,0,0" IsEnabled="False" Click="OnFindSubsClick"/>
-                    </Grid>
-                    <!-- Некритичное предупреждение (не блокирует): субтитров нет /
-                         среди найденных нет ни одного языка из строки юзера. -->
-                    <TextBlock x:Name="SubsWarnText" IsVisible="False" FontSize="12"
-                               Foreground="#B45309" TextWrapping="Wrap" Margin="150,0,0,0"/>
-                    <!-- Компактный листаемый список найденных языков (НЕ на всё
-                         окно): клик по языку добавляет его в строку «ru,en». -->
-                    <ListBox x:Name="SubsListBox" MaxHeight="120" IsVisible="False"
-                             Margin="150,0,0,0" SelectionChanged="OnSubsLangClick"/>
-                    <Grid ColumnDefinitions="Auto,*">
-                        <TextBlock Text="Формат субтитров:" VerticalAlignment="Center" Width="150"/>
-                        <ComboBox x:Name="SubFormatBox" Grid.Column="1" HorizontalAlignment="Stretch"
-                                  SelectedIndex="3">
-                            <ComboBoxItem Content="SRT"/>
-                            <ComboBoxItem Content="VTT"/>
-                            <ComboBoxItem Content="TTML"/>
-                            <ComboBoxItem Content="Best (что лучше доступно)"/>
-                        </ComboBox>
-                    </Grid>
+                    <TextBlock x:Name="RangeErrorText" IsVisible="False" FontSize="12"
+                               Foreground="#B45309" TextWrapping="Wrap" Margin="0,4,0,0"/>
                 </StackPanel>
-            </Border>
 
-            <!-- Раздел превью: карточка (заголовок + формат) -->
-            <Border x:Name="ThumbSection" IsVisible="False"
-                    Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
-                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1" CornerRadius="8" Padding="12,10">
-                <StackPanel Spacing="6">
-                    <TextBlock Text="Превью" FontWeight="SemiBold"/>
-                    <Grid ColumnDefinitions="Auto,*">
-                        <TextBlock Text="Формат превью:" VerticalAlignment="Center" Width="150"/>
-                        <ComboBox x:Name="ThumbBox" Grid.Column="1" HorizontalAlignment="Stretch"
-                                  SelectedIndex="0">
-                            <ComboBoxItem Content="Как есть (без конвертации)"/>
-                            <ComboBoxItem Content="JPG"/>
-                            <ComboBoxItem Content="PNG"/>
-                            <ComboBoxItem Content="WEBP"/>
-                        </ComboBox>
-                    </Grid>
+                <!-- Счётчик выбора + подсказка при пустом выборе. -->
+                <StackPanel Grid.Row="4" Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
+                    <TextBlock x:Name="SelectionCountText" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="SelectionHintText" IsVisible="False" FontSize="12"
+                               Foreground="#B45309" VerticalAlignment="Center"
+                               Text="Выбери хотя бы один элемент."/>
                 </StackPanel>
-            </Border>
-        </StackPanel>
 
-        <!-- Вывод yt-dlp + прогресс + статус плейлиста -->
-        <Grid Grid.Row="3" RowDefinitions="*,Auto,Auto">
-            <TextBox x:Name="OutputBox" Grid.Row="0" IsReadOnly="True" AcceptsReturn="True"
-                     FontFamily="Cascadia Mono, Consolas, DejaVu Sans Mono, monospace"
-                     FontSize="12" TextWrapping="NoWrap"
-                     TextChanged="OnOutputTextChanged"/>
-            <ProgressBar x:Name="ProgressBar" Grid.Row="1" Maximum="100" Margin="0,8,0,0"/>
-            <!-- Статус плейлиста: «Плейлист «имя» — видео i/N, скачано X,
-                 пропущено Y», отсчёт паузы с тем же прогрессом;
-                 в режиме «Видео» скрыт. -->
-            <TextBlock x:Name="PlaylistStatusText" Grid.Row="2" IsVisible="False"
-                       FontSize="12" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
-        </Grid>
-
-        <!-- Кнопки («Скачать» выключена, пока заказ пуст) -->
-        <StackPanel Grid.Row="4" Orientation="Horizontal" Spacing="8"
-                    Margin="0,12,0,0" HorizontalAlignment="Right">
-            <Button x:Name="StartButton" Classes="accent" Content="Скачать" MinWidth="130"
-                    IsEnabled="False" Click="OnStartClick"/>
-            <Button x:Name="CancelButton" Content="Отмена" IsEnabled="False" Click="OnCancelClick"/>
-            <Button x:Name="OpenFolderButton" Content="Открыть папку загрузок"
-                    Click="OnOpenFolderClick"/>
-            <Button x:Name="SettingsButton" Content="Настройки" Click="OnSettingsClick"/>
-        </StackPanel>
+                <!-- Скачивание только выбранного (основная «Скачать» при
+                     открытом ящике выключена). -->
+                <Button x:Name="DownloadSelectedButton" Grid.Row="5" Classes="accent"
+                        Content="Скачать выбранное" IsEnabled="False" MinWidth="180"
+                        HorizontalAlignment="Right" Margin="0,10,0,0"
+                        Click="OnDownloadSelectedClick"/>
+            </Grid>
+        </Border>
     </Grid>
 </Window>

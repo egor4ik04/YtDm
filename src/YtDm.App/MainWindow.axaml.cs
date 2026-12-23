@@ -1,11 +1,15 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Velopack;
 using Velopack.Sources;
@@ -25,7 +29,11 @@ namespace YtDm.App;
 /// («Найти у первого видео»). Режим «Плейлист» (0.2.0): ссылка
 /// валидируется по форме (чистая ссылка «не того» режима — ошибка),
 /// плейлист качается по элементам в playlists\&lt;имя&gt; с паузами и
-/// статусом «видео i/N». Опции загружаются между запусками, если в
+/// статусом «видео i/N». Режим «Плейлист» (0.2.1): «Предзагрузить список»
+/// загружает список элементов — выезжающий справа ящик с чек-листом
+/// (диапазоны «1-10,15,20-30»), «Скачать выбранное» качает только
+/// отмеченные; пока ящик открыт, основная «Скачать» выключена.
+/// Опции загружаются между запусками, если в
 /// настройках включено «Запоминать опции загрузки» (по умолчанию выкл —
 /// окно свежее); режим, раскладка и пауза плейлиста запоминаются всегда.
 /// </summary>
@@ -64,6 +72,28 @@ public partial class MainWindow : Window
     private CancellationTokenSource? _subsCts;
     private bool _subsListUpdating;
 
+    // Ящик выбора элементов плейлиста (0.2.1): проанализированный плейлист,
+    // чек-лист элементов, состояние ящика, флаг идущего предзагрузки и ссылка,
+    // для которой загружен список (при повторном открытии ящика без смены
+    // ссылки выбор сохраняется, повторный анализ не нужен).
+    private PlaylistInfo? _playlistInfo;
+    private IReadOnlyList<PlaylistItemEntry>? _entries;
+    private string? _playlistSourceUrl;
+    private bool _drawerOpen;
+    private bool _prefetching;
+
+    // Слайд-анимация: твины поtransform'ам (новый твин того же трансформа
+    // отменяет предыдущий).
+    private readonly Dictionary<TranslateTransform, SlideTween> _slides = new();
+
+    // Трансформы слайд-анимации (0.2.1): генератор имён XAML не создаёт
+    // поля для не-контролов, поэтому забираем их из RenderTransform
+    // сразу после InitializeComponent (в конструкторе). Слайд — только у
+    // раздела плейлиста и ящика выбора; видимость VideoSection задаёт
+    // галочка «Видео», без анимации.
+    private readonly TranslateTransform PlaylistSectionTransform;
+    private readonly TranslateTransform DrawerTransform;
+
     // Менеджер автообновлений (Velopack); проверка — только у установленной
     // копии (Setup.exe/AppImage), при отладке из bin IsInstalled == false.
     private UpdateManager? _updates;
@@ -79,6 +109,12 @@ public partial class MainWindow : Window
         _service = new DownloadService(_settings);
 
         InitializeComponent();
+
+        // Трансформы слайдов — из RenderTransform (генератор имён их не
+        // покрывает; см. поля выше). В XAML у бордеров трансформ задан —
+        // null здесь невозможен.
+        PlaylistSectionTransform = (TranslateTransform)PlaylistSection.RenderTransform!;
+        DrawerTransform = (TranslateTransform)SelectionDrawer.RenderTransform!;
 
         // XAML мог дёрнуть Checked на радиокнопках — после этой точки
         // обработчики работают в обычном режиме.
@@ -105,6 +141,7 @@ public partial class MainWindow : Window
         UpdateSections();
         UpdateStartEnabled();
         UpdateFindSubsEnabled();
+        UpdatePrefetchEnabled();
 
         _updates = new UpdateManager(new GithubSource(RepositoryUrl, accessToken: null, prerelease: false));
         Loaded += OnLoadedStartup;
@@ -144,14 +181,30 @@ public partial class MainWindow : Window
     private void UpdateSubsInVideoEnabled()
         => SubsInVideoCheck.IsEnabled = VideoCheck.IsChecked == true;
 
-    /// <summary>Ничего не выбрано → «Скачать» заблокирована.</summary>
+    /// <summary>Ничего не выбрано → «Скачать» заблокирована; пока открыт
+    /// ящик выбора или идёт предзагрузка списка — скачивание запускается
+    /// только из ящика («Скачать выбранное»). Во время загрузки (_cts !=
+    /// null) кнопка выключена — SetRunning(true) гасит её, а этот метод
+    /// не должен включать обратно (его зовут и из CloseSelectionDrawer).</summary>
     private void UpdateStartEnabled()
-        => StartButton.IsEnabled = SelectedItems() != OrderItems.None;
+        => StartButton.IsEnabled =
+            SelectedItems() != OrderItems.None && _cts is null &&
+            !_drawerOpen && !_prefetching;
 
     private void OnUrlTextChanged(object? sender, TextChangedEventArgs e)
     {
         UpdateModeHint();
         UpdateFindSubsEnabled();
+        UpdatePrefetchEnabled();
+
+        // Смена ссылки делает выбор недействительным: закрываем ящик и сбрасываем.
+        if (_drawerOpen)
+        {
+            CloseSelectionDrawer();
+        }
+        _playlistInfo = null;
+        _entries = null;
+        _playlistSourceUrl = null;
     }
 
     /// <summary>«Найти доступные»: пуста ссылка или идёт загрузка — неактивна.</summary>
@@ -176,8 +229,25 @@ public partial class MainWindow : Window
         }
 
         SavePlaylistSettings();
-        UpdateModeUi();
+
+        // При переключении группы срабатывают два события: новая кнопка
+        // проверяется (состояние второй ещё устарело), затем старая
+        // снимается. Направление определяем по кнопке-отправителю: если
+        // она Checked — цель её режим, если Unchecked — режим другой.
+        var targetPlaylist = ReferenceEquals(sender, PlaylistModeRadio)
+            ? PlaylistModeRadio.IsChecked == true
+            : VideoModeRadio.IsChecked != true;
+
+        // Выбор элементов привязан к ссылке плейлиста: при смене режима
+        // ящик закрывается.
+        if (_drawerOpen)
+        {
+            CloseSelectionDrawer();
+        }
+
+        UpdateModeUi(animate: true, targetPlaylist);
         UpdateModeHint();
+        UpdatePrefetchEnabled();
     }
 
     /// <summary>Галочка раскладки плейлиста: сохранить настройки.</summary>
@@ -202,11 +272,33 @@ public partial class MainWindow : Window
         SavePlaylistSettings();
     }
 
-    /// <summary>Показ/скрытие UI плейлиста в зависимости от режима.</summary>
-    private void UpdateModeUi()
+    /// <summary>Показ/скрытие UI плейлиста в зависимости от режима.
+    /// <paramref name="animate"/> — скольжение раздела плейлиста (включается
+    /// справа / выезжает вправо); при инициализации и применении настроек —
+    /// без анимации, сразу. <paramref name="targetPlaylist"/> — направление
+    /// явно (при переключении группы первое событие приходит с устаревшим
+    /// состоянием второй кнопки); без него — из состояния кнопок.</summary>
+    private void UpdateModeUi(bool animate = false, bool? targetPlaylist = null)
     {
-        var playlist = PlaylistModeRadio.IsChecked == true;
-        PlaylistSection.IsVisible = playlist;
+        var playlist = targetPlaylist ?? PlaylistModeRadio.IsChecked == true;
+        if (animate)
+        {
+            AnimateModeSection(playlist);
+        }
+        else
+        {
+            // Инициализация/применение настроек: гасим возможный идущий
+            // слайд и ставим раздел сразу — без анимации, высота карусели
+            // снова авто.
+            if (_slides.Remove(PlaylistSectionTransform, out var interrupted))
+            {
+                interrupted.Cancel();
+            }
+            PlaylistSection.IsVisible = playlist;
+            PlaylistSectionTransform.X = 0;
+            ModeSectionsGrid.Height = double.NaN;
+        }
+
         PlaylistStatusText.IsVisible = playlist;
         UrlBox.PlaceholderText = playlist
             ? "Вставь ссылку на плейлист"
@@ -219,6 +311,170 @@ public partial class MainWindow : Window
         FindSubsButton.Content = playlist
             ? "Найти у первого видео"
             : "Найти доступные";
+    }
+
+    /// <summary>Слайд-анимация раздела плейлиста при смене режима: карточка
+    /// заезжает справа / выезжает вправо, а карусель (ModeSectionsGrid)
+    /// одновременно раскрывается/сворачивается по высоте — контент под
+    /// разделом не прыгает. Карусель с ClipToBounds: выезжающая карточка
+    /// не рисует поверх соседних разделов. Новый твин того же трансформа
+    /// отменяет предыдущий — при быстром переключении режимов анимации не
+    /// наслаиваются; прерванный слайд продолжается с текущих позиций.</summary>
+    private void AnimateModeSection(bool toPlaylist)
+    {
+        // Ширина выезда — из фактической laid-out ширины области разделов
+        // (карточка плейлиста тянется на всю ширину), а не из ширины скрытой
+        // карточки или константы: иначе первый слайд начинался из середины
+        // окна. Запас +16 — чтобы карточка гарантированно ушла за правый край.
+        var width = ModeSectionsGrid.Bounds.Width;
+        if (width <= 0)
+        {
+            width = PlaylistSection.Bounds.Width;
+        }
+        if (width <= 0)
+        {
+            width = Bounds.Width; // окно ещё не разложено — разумный запас
+        }
+        var off = width + 16;
+
+        // Идёт ли слайд этого раздела сейчас: да — продолжаем с текущих
+        // позиций X и высоты (плавный разворот), нет — стартуем с чистого
+        // состояния (карточка справа, карусель свёрнута).
+        var midFlight = _slides.ContainsKey(PlaylistSectionTransform);
+
+        if (toPlaylist)
+        {
+            PlaylistSection.IsVisible = true;
+
+            // Естественная высота карточки — прямым измерением: layout ещё
+            // не прошёл (карусель только что свёрнута), Bounds.Height == 0.
+            PlaylistSection.Measure(new Avalonia.Size(width, double.PositiveInfinity));
+            var h = PlaylistSection.DesiredSize.Height;
+            if (h <= 0)
+            {
+                h = ModeSectionsGrid.Bounds.Height; // крайний случай — laid-out высота
+            }
+
+            if (!midFlight)
+            {
+                PlaylistSectionTransform.X = off;
+                ModeSectionsGrid.Height = 0;
+            }
+
+            // По завершении высота снова авто — чтобы будущие изменения
+            // контента перекладывали раздел естественным образом.
+            AnimateModeSlide(0, h, () => ModeSectionsGrid.Height = double.NaN);
+        }
+        else
+        {
+            AnimateModeSlide(off, 0, () =>
+            {
+                PlaylistSection.IsVisible = false;
+                PlaylistSectionTransform.X = 0;
+                ModeSectionsGrid.Height = double.NaN; // снова авто
+            });
+        }
+    }
+
+    /// <summary>Твин слайда режима: X трансформа раздела плейлиста и высота
+    /// карусели анимируются одновременно (ease-out cubic, ~220 мс).</summary>
+    private void AnimateModeSlide(double toX, double toH, Action? onDone = null)
+    {
+        if (_slides.Remove(PlaylistSectionTransform, out var previous))
+        {
+            previous.Cancel();
+        }
+
+        // Текущая высота карусели: закреплённая — она и есть текущая
+        // (слайд мог быть прерван на середине), авто — laid-out.
+        var fromH = double.IsNaN(ModeSectionsGrid.Height)
+            ? ModeSectionsGrid.Bounds.Height
+            : ModeSectionsGrid.Height;
+        var tween = new SlideTween(PlaylistSectionTransform, toX, () =>
+        {
+            _slides.Remove(PlaylistSectionTransform, out _);
+            onDone?.Invoke();
+        }, ModeSectionsGrid, fromH, toH);
+        _slides[PlaylistSectionTransform] = tween;
+    }
+
+    /// <summary>Слайд-твин ящика выбора элементов: анимируется только X
+    /// (ящик — оверлей, его высота не меняется). Новый твин того же
+    /// трансформа отменяет предыдущий — двух анимаций одновременно не
+    /// бывает.</summary>
+    private void AnimateSlide(TranslateTransform transform, double to, Action? onDone = null)
+    {
+        if (_slides.Remove(transform, out var previous))
+        {
+            previous.Cancel();
+        }
+
+        var tween = new SlideTween(transform, to, () =>
+        {
+            _slides.Remove(transform, out _);
+            onDone?.Invoke();
+        }, null, 0, 0);
+        _slides[transform] = tween;
+    }
+
+    /// <summary>Один слайд-твин (см. <see cref="AnimateSlide"/> и
+    /// <see cref="AnimateModeSlide"/>): идёт по DispatcherTimer (UI-поток),
+    /// ease-out cubic ~220 мс; по завершении вызывает onDone. Если задан
+    /// heightTarget — одновременно анимирует его высоту (карусель режимов);
+    /// у ящика выбора heightTarget == null.</summary>
+    private sealed class SlideTween
+    {
+        private const int DurationMs = 220;
+
+        private readonly TranslateTransform _transform;
+        private readonly Action? _onDone;
+        private readonly DispatcherTimer _timer;
+        private readonly DateTime _start = DateTime.UtcNow;
+        private readonly double _fromX;
+        private readonly double _toX;
+        private readonly Control? _heightTarget;
+        private readonly double _fromH;
+        private readonly double _toH;
+
+        public SlideTween(TranslateTransform transform, double toX, Action? onDone,
+            Control? heightTarget, double fromH, double toH)
+        {
+            _transform = transform;
+            _onDone = onDone;
+            _fromX = transform.X;
+            _toX = toX;
+            _heightTarget = heightTarget;
+            _fromH = fromH;
+            _toH = toH;
+            _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+            _timer.Tick += OnTick;
+            _timer.Start();
+        }
+
+        private void OnTick(object? sender, EventArgs e)
+        {
+            var progress =
+                Math.Min(1.0, (DateTime.UtcNow - _start).TotalMilliseconds / DurationMs);
+            var eased = 1 - Math.Pow(1 - progress, 3); // ease-out cubic
+            _transform.X = _fromX + (_toX - _fromX) * eased;
+            if (_heightTarget != null)
+            {
+                _heightTarget.Height = _fromH + (_toH - _fromH) * eased;
+            }
+
+            if (progress >= 1.0)
+            {
+                _timer.Stop();
+                _transform.X = _toX;
+                if (_heightTarget != null)
+                {
+                    _heightTarget.Height = _toH;
+                }
+                _onDone?.Invoke();
+            }
+        }
+
+        public void Cancel() => _timer.Stop();
     }
 
     /// <summary>
@@ -276,6 +532,15 @@ public partial class MainWindow : Window
     // ---- Запуск ----
 
     private async void OnStartClick(object? sender, RoutedEventArgs e)
+        => await RunDownloadAsync(null);
+
+    /// <summary>
+    /// Общий запуск загрузки: <paramref name="selection"/> — выбранные
+    /// элементы плейлиста (из ящика выбора; null — весь плейлист). Собирает
+    /// заказ, валидирует режим, гоняет сервис с колбэками, мараленными в
+    /// UI-поток. Вызывается кнопкой «Скачать» и «Скачать выбранное».
+    /// </summary>
+    private async Task RunDownloadAsync(PlaylistSelection? selection)
     {
         DownloadOrder order;
         try
@@ -298,15 +563,23 @@ public partial class MainWindow : Window
         _outputLineCount = 0;
         ProgressBar.Value = 0;
 
+        // Пока идёт загрузка — ящик выбора закрывается (его контролы всё
+        // равно заблокированы); юзер смотрит вывод.
+        if (_drawerOpen)
+        {
+            CloseSelectionDrawer();
+        }
+
         try
         {
             if (PlaylistModeRadio.IsChecked == true)
             {
-                // Плейлист: по элементам, с паузами и статусом; колбэки
-                // строк и статуса — с маршалингом в UI-поток.
+                // Плейлист: по элементам, с паузами и статусом; selection —
+                // только отмеченные элементы (null — весь плейлист).
                 PlaylistStatusText.Text = "";
                 var summary = await _service.RunPlaylistAsync(
                     order,
+                    selection,
                     line => Dispatcher.UIThread.Post(() => AppendLine(line)),
                     status => Dispatcher.UIThread.Post(() => PlaylistStatusText.Text = status),
                     _cts.Token);
@@ -342,9 +615,11 @@ public partial class MainWindow : Window
         }
         finally
         {
-            SetRunning(false);
+            // CTS освобождаем до SetRunning: UpdatePrefetchEnabled смотрит
+            // на _cts is null.
             _cts?.Dispose();
             _cts = null;
+            SetRunning(false);
         }
     }
 
@@ -540,6 +815,296 @@ public partial class MainWindow : Window
         public override string ToString() => $"{Code} — {Name}";
     }
 
+    // ---- Предзагрузка списка и ящик выбора элементов (0.2.1) ----
+
+    /// <summary>«Предзагрузить список»: режим «Плейлист» + непустая ссылка
+    /// + не идёт загрузка/предзагрузка списка.</summary>
+    private void UpdatePrefetchEnabled()
+        => PrefetchButton.IsEnabled =
+            PlaylistModeRadio.IsChecked == true &&
+            (UrlBox.Text?.Trim() ?? "").Length > 0 &&
+            _cts is null &&
+            !_prefetching;
+
+    /// <summary>
+    /// «Предзагрузить список»: анализ плейлиста (сервис кэширует по
+    /// нормализованному URL), сборка чек-листа и открытие ящика. Если ссылка
+    /// не менялась с прошлого анализа — список переиспользуется (выбор
+    /// сохраняется). Пока идёт предзагрузка или открыт ящик, основная
+    /// «Скачать» выключена — скачивание выбранного идёт кнопкой
+    /// «Скачать выбранное» внутри ящика.
+    /// </summary>
+    private async void OnPrefetchClick(object? sender, RoutedEventArgs e)
+    {
+        var url = UrlBox.Text?.Trim() ?? "";
+        if (url.Length == 0 || _prefetching)
+        {
+            return;
+        }
+
+        _prefetching = true;
+        PrefetchButton.Content = "Загрузка списка…";
+        UpdatePrefetchEnabled();
+        UpdateStartEnabled();
+
+        try
+        {
+            PlaylistInfo info;
+            var cached = _playlistInfo is not null && _entries is not null &&
+                         string.Equals(_playlistSourceUrl, url,
+                             StringComparison.OrdinalIgnoreCase);
+            if (cached)
+            {
+                info = _playlistInfo!;
+            }
+            else
+            {
+                info = await _service.AnalyzePlaylistAsync(url);
+
+                // Пока шёл анализ, могли сменить режим или ссылку: не
+                // перетираем кэш и не открываем ящик для чужой ссылки.
+                if (PlaylistModeRadio.IsChecked != true ||
+                    (UrlBox.Text?.Trim() ?? "") != url)
+                {
+                    return;
+                }
+
+                _playlistInfo = info;
+                _playlistSourceUrl = url;
+                BuildEntries(info);
+            }
+
+            DrawerTitleText.Text = string.IsNullOrEmpty(info.Title)
+                ? $"Элементы ({info.Items.Count})"
+                : $"{info.Title} ({info.Items.Count})";
+            OpenSelectionDrawer();
+        }
+        catch (YtDmException ex)
+        {
+            await ShowErrorAsync(ex.Message);
+        }
+        catch (Exception ex)
+        {
+            await ShowErrorAsync("Ошибка: " + ex.Message);
+        }
+        finally
+        {
+            _prefetching = false;
+            PrefetchButton.Content = "Предзагрузить список";
+            UpdatePrefetchEnabled();
+            UpdateStartEnabled();
+        }
+    }
+
+    /// <summary>Собирает записи чек-листа из проанализированного плейлиста:
+    /// «NNN. Название (длительность)», разрядность индекса — по числу
+    /// элементов (минимум 2); подписывается на галочки, чтобы счётчик
+    /// выбора и «Скачать выбранное» реагировали на изменения.</summary>
+    private void BuildEntries(PlaylistInfo info)
+    {
+        var width = Math.Max(2,
+            info.Items.Count.ToString(CultureInfo.InvariantCulture).Length);
+        var entries = new List<PlaylistItemEntry>(info.Items.Count);
+        foreach (var item in info.Items)
+        {
+            var label = item.Index.ToString(new string('0', width),
+                            CultureInfo.InvariantCulture) + ". " + item.Title;
+            var duration = FormatDuration(item.Duration);
+            if (duration is not null)
+            {
+                label += $" ({duration})";
+            }
+
+            var entry = new PlaylistItemEntry(item.Index, label);
+            entry.PropertyChanged += OnEntryPropertyChanged;
+            entries.Add(entry);
+        }
+
+        _entries = entries;
+        ItemsList.ItemsSource = entries;
+        RangeErrorText.IsVisible = false;
+        RefreshSelectionUi();
+    }
+
+    /// <summary>Длительность: секунды строкой → m:ss / h:mm:ss; если уже
+    /// содержит «:» — как есть; null/пусто/неразборимо — скобки опускаем.</summary>
+    private static string? FormatDuration(string? duration)
+    {
+        if (string.IsNullOrWhiteSpace(duration))
+        {
+            return null;
+        }
+
+        if (duration.Contains(':'))
+        {
+            return duration;
+        }
+
+        if (!double.TryParse(duration, NumberStyles.None,
+                CultureInfo.InvariantCulture, out var seconds) || seconds < 0)
+        {
+            return null;
+        }
+
+        var total = (int)seconds;
+        var hours = total / 3600;
+        var minutes = total % 3600 / 60;
+        var secs = total % 60;
+        return hours > 0
+            ? $"{hours}:{minutes:D2}:{secs:D2}"
+            : $"{minutes}:{secs:D2}";
+    }
+
+    /// <summary>Насколько ящик «убран» вправо при закрытии: ширина + правый
+    /// отступ (до первого layout — 400 + 16 из XAML).</summary>
+    private double DrawerOffX()
+        => SelectionDrawer.Bounds.Width > 0
+            ? SelectionDrawer.Bounds.Width + 16
+            : 416.0;
+
+    /// <summary>Открыть ящик: затемнение + въезд справа.</summary>
+    private void OpenSelectionDrawer()
+    {
+        _drawerOpen = true;
+        Scrim.IsVisible = true;
+        SelectionDrawer.IsVisible = true;
+        DrawerTransform.X = DrawerOffX();
+        AnimateSlide(DrawerTransform, 0);
+        UpdateStartEnabled();
+    }
+
+    /// <summary>Закрыть ящик: выезд вправо, затемнение убирается сразу.</summary>
+    private void CloseSelectionDrawer()
+    {
+        _drawerOpen = false;
+        Scrim.IsVisible = false;
+        var off = DrawerOffX();
+        AnimateSlide(DrawerTransform, off, () =>
+        {
+            SelectionDrawer.IsVisible = false;
+            DrawerTransform.X = 0;
+        });
+        UpdateStartEnabled();
+    }
+
+    private void OnDrawerCloseClick(object? sender, RoutedEventArgs e)
+        => CloseSelectionDrawer();
+
+    /// <summary>Клик по затемнению — закрыть ящик.</summary>
+    private void OnScrimPointerPressed(object? sender, PointerPressedEventArgs e)
+        => CloseSelectionDrawer();
+
+    /// <summary>Esc — закрыть ящик выбора, если он открыт.</summary>
+    private void OnWindowKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && _drawerOpen)
+        {
+            CloseSelectionDrawer();
+            e.Handled = true;
+        }
+    }
+
+    private void OnSelectAllClick(object? sender, RoutedEventArgs e)
+        => SetAllSelected(true);
+
+    private void OnClearSelectionClick(object? sender, RoutedEventArgs e)
+        => SetAllSelected(false);
+
+    private void SetAllSelected(bool selected)
+    {
+        if (_entries is null)
+        {
+            return;
+        }
+
+        foreach (var entry in _entries)
+        {
+            entry.IsSelected = selected;
+        }
+
+        RefreshSelectionUi();
+    }
+
+    /// <summary>Применить диапазон «1-10,15,20-30»: выбор замещается
+    /// разобранной строкой целиком; ошибка разбора — под полем ввода.</summary>
+    private void OnRangeApplyClick(object? sender, RoutedEventArgs e)
+    {
+        if (_entries is null)
+        {
+            return;
+        }
+
+        PlaylistSelection selection;
+        try
+        {
+            selection = PlaylistSelection.Parse(
+                RangeBox.Text?.Trim() ?? "", _entries.Count);
+        }
+        catch (YtDmException ex)
+        {
+            RangeErrorText.Text = ex.Message;
+            RangeErrorText.IsVisible = true;
+            return;
+        }
+
+        foreach (var entry in _entries)
+        {
+            entry.IsSelected = selection.Contains(entry.Index);
+        }
+
+        RangeErrorText.IsVisible = false;
+        RefreshSelectionUi();
+    }
+
+    /// <summary>Изменение галочки чек-листа — обновить счётчик и кнопку
+    /// «Скачать выбранное».</summary>
+    private void OnEntryPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(PlaylistItemEntry.IsSelected))
+        {
+            RefreshSelectionUi();
+        }
+    }
+
+    private int SelectedCount() => _entries?.Count(entry => entry.IsSelected) ?? 0;
+
+    /// <summary>Счётчик «Выбрано: K из N», подсказка при пустом выборе и
+    /// активность «Скачать выбранное» (K &gt; 0 и загрузка не идёт).</summary>
+    private void RefreshSelectionUi()
+    {
+        if (_entries is null)
+        {
+            return;
+        }
+
+        var count = SelectedCount();
+        SelectionCountText.Text = $"Выбрано: {count} из {_entries.Count}";
+        SelectionHintText.IsVisible = count == 0;
+        DownloadSelectedButton.IsEnabled = count > 0 && _cts is null;
+    }
+
+    /// <summary>Скачать только выбранное: собрать номера из галочек и
+    /// запустить общий запуск с selection.</summary>
+    private async void OnDownloadSelectedClick(object? sender, RoutedEventArgs e)
+    {
+        var entries = _entries;
+        if (entries is null)
+        {
+            return;
+        }
+
+        var indices = entries
+            .Where(entry => entry.IsSelected)
+            .Select(entry => entry.Index)
+            .ToList();
+        if (indices.Count == 0)
+        {
+            return; // кнопка при пустом выборе неактивна — на всякий случай
+        }
+
+        await RunDownloadAsync(PlaylistSelection.FromIndices(indices));
+    }
+
     // ---- Запоминание заказа (тумблер «Запоминать опции загрузки») ----
 
     /// <summary>Восстанавливает последний заказ из настроек (галочки + индексы).</summary>
@@ -632,7 +1197,19 @@ public partial class MainWindow : Window
 
     private void SetRunning(bool running)
     {
-        StartButton.IsEnabled = !running && SelectedItems() != OrderItems.None;
+        if (running)
+        {
+            StartButton.IsEnabled = false;
+        }
+        else
+        {
+            UpdateStartEnabled();
+        }
+
+        // Кнопка предзагрузки: пока идёт загрузка, _cts != null — выключена;
+        // после — включается обратно по режиму и ссылке.
+        UpdatePrefetchEnabled();
+
         CancelButton.IsEnabled = running;
         VideoCheck.IsEnabled = !running;
         AudioCheck.IsEnabled = !running;
@@ -645,6 +1222,16 @@ public partial class MainWindow : Window
         FindSubsButton.IsEnabled = !running && (UrlBox.Text?.Trim() ?? "").Length > 0;
         OpenFolderButton.IsEnabled = !running;
         SettingsButton.IsEnabled = !running;
+
+        // Ящик выбора (0.2.1): пока идёт загрузка, чек-лист и диапазоны
+        // заблокированы; после — «Скачать выбранное» восстанавливается по
+        // числу отмеченных (K > 0).
+        SelectAllButton.IsEnabled = !running;
+        ClearSelectionButton.IsEnabled = !running;
+        ItemsList.IsEnabled = !running;
+        RangeBox.IsEnabled = !running;
+        RangeApplyButton.IsEnabled = !running;
+        DownloadSelectedButton.IsEnabled = !running && SelectedCount() > 0;
     }
 
     // ---- Прочее ----
