@@ -5,8 +5,10 @@ namespace YtDm.Core;
 
 /// <summary>
 /// Запуск yt-dlp как дочернего процесса: построчное чтение вывода (stdout +
-/// stderr), отмена, код завершения. PATH дочернего процесса дополняется
-/// каталогом инструментов — аналог <c>set PATH=%TOOLS%;...</c> из старого батника.
+/// stderr), отмена, код завершения. Вывод принудительно UTF-8 (<c>--encoding
+/// utf-8</c> + <c>StandardOutputEncoding</c>). PATH дочернего процесса
+/// дополняется каталогом инструментов — аналог <c>set
+/// PATH=%TOOLS%;...</c> из старого батника.
 /// </summary>
 public static class YtDlpRunner
 {
@@ -40,12 +42,25 @@ public static class YtDlpRunner
             StandardErrorEncoding = Encoding.UTF8,
         };
 
+        // Принудительный UTF-8 в выводе yt-dlp (--encoding). Frozen-exe из
+        // yt-dlp-nightly-builds игнорирует PYTHONIOENCODING/PYTHONUTF8 (их не
+        // учитывает загрузчик PyInstaller) и пишет stdout в системную кодовую
+        // страницу — на машине с русской локалью это cp1251: кириллица
+        // декодируется как U+FFFD, а символы вне кодовой страницы (кандзи,
+        // кана) теряются совсем — yt-dlp кодирует вывод с errors='ignore'.
+        // --encoding перебивает кодировку внутри yt-dlp (проверено эмпирически
+        // на 2026.12.22 nightly: UTF-8 и кириллица, и CJK проходят целыми);
+        // на имена файлов на диске опция не влияет. Аргумент — первым, до URL.
+        psi.ArgumentList.Add("--encoding");
+        psi.ArgumentList.Add("utf-8");
+
         foreach (var argument in arguments)
         {
             psi.ArgumentList.Add(argument);
         }
 
-        // Вывод yt-dlp — UTF-8 (в батнике для этого chcp 65001).
+        // Страховка для не-frozen сборок yt-dlp (запуск из исходников): в
+        // старом батнике для этого был chcp 65001.
         psi.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
 
         if (!string.IsNullOrWhiteSpace(toolsDirectory) && Directory.Exists(toolsDirectory))
