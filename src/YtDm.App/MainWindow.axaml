@@ -72,7 +72,7 @@
                         <CheckBox x:Name="PlaylistPerItemCheck"
                                   Content="Отдельная папка каждому видео (NNN - название)"
                                   IsCheckedChanged="OnPlaylistLayoutChanged"
-                                  ToolTip.Tip="Выкл — общая папка video\ audio\ subs\ thumbs\ внутри папки плейлиста, в именах файлов префикс «NNN - »."/>
+                                  ToolTip.Tip="Выкл — общая папка video\ audio\ subs\ thumbs\ внутри папки плейлиста, в именах файлов префикс «NNN - ». Вкл — каждому видео своя папка «NNN - название», все файлы в её корне; аудиофайл при выбранном видео — с суффиксом « (аудио)» (иначе yt-dlp спутал бы его с видео-файлом)."/>
                         <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto">
                             <TextBlock Text="Пауза между видео:" VerticalAlignment="Center" Width="150"/>
                             <TextBlock Grid.Column="1" Text="от" VerticalAlignment="Center" Margin="0,0,6,0"/>

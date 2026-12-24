@@ -279,13 +279,22 @@ public sealed class DownloadService(AppSettings settings)
                 order, playlistFolder, item, indexWidth, settings.PlaylistPerItemFolders);
 
             // Папки под артефакты — сразу (yt-dlp создаёт сам, но лучше
-            // гарантированно; CreateDirectory идемпотентен).
-            var itemFolder = settings.PlaylistPerItemFolders
-                ? Path.Combine(playlistFolder, YtDlpArgsBuilder.ItemFolderName(item, indexWidth))
-                : null;
-            foreach (var run in runs)
+            // гарантированно; CreateDirectory идемпотентен). В раскладке
+            // (б) все артефакты — в корне папки элемента (создаётся одна
+            // папка); в раскладке (а) — папка типа в общем пуле.
+            if (settings.PlaylistPerItemFolders)
             {
-                Directory.CreateDirectory(itemFolder ?? Path.Combine(playlistFolder, run.Folder));
+                Directory.CreateDirectory(
+                    Path.Combine(
+                        playlistFolder,
+                        YtDlpArgsBuilder.ItemFolderName(item, indexWidth)));
+            }
+            else
+            {
+                foreach (var run in runs)
+                {
+                    Directory.CreateDirectory(Path.Combine(playlistFolder, run.Folder));
+                }
             }
 
             // Ссылка на элемент: YouTube — прямая watch?v=id (без
