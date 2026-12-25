@@ -181,7 +181,9 @@ public sealed class DownloadService(AppSettings settings)
     /// экстракции плейлиста на каждый прогон — критично для длинных
     /// плейлистов); не-YouTube — исходной ссылкой + <c>--playlist-items N</c>.
     /// Элемент с ошибкой — предупреждение в лог и продолжение; в конце —
-    /// сводка «скачано X/M, пропущено Y».
+    /// сводка «скачано X/M, пропущено Y» и итоговый отчёт (опции заказа +
+    /// каждый прогон «элемент × артефакт» со статусом ✅/❌ —
+    /// <see cref="PlaylistRunSummary.Report"/>).
     /// </summary>
     /// <param name="order">Заказ (одна ссылка — на плейлист; параметры — общие).</param>
     /// <param name="selection">
@@ -242,6 +244,11 @@ public sealed class DownloadService(AppSettings settings)
 
         var downloaded = 0;
         var skipped = 0;
+
+        // Строки итогового отчёта: каждый прогон «элемент × артефакт» с
+        // его результатом — чтобы ошибки не терялись в общем потоке
+        // вывода yt-dlp (отчёт собирается в конце, см. BuildRunReport).
+        var reportRuns = new List<(int Index, string Title, string Artifact, bool Ok)>();
 
         for (var i = 0; i < items.Count; i++)
         {
@@ -329,6 +336,10 @@ public sealed class DownloadService(AppSettings settings)
                 {
                     anyRunOk = true;
                 }
+
+                // Итоговый отчёт: статус каждого прогона отдельно (элемент
+                // мог быть пропущен, хотя часть его артефактов скачалась).
+                reportRuns.Add((item.Index, item.Title, run.Title, exitCode == 0));
             }
 
             if (anyRunOk)
@@ -347,8 +358,101 @@ public sealed class DownloadService(AppSettings settings)
 
         onStatus?.Invoke(
             $"Плейлист «{statusName}» — готово: скачано {downloaded}, пропущено {skipped}");
-        return new PlaylistRunSummary(downloaded, skipped);
+        return new PlaylistRunSummary(downloaded, skipped)
+        {
+            Report = BuildRunReport(order, reportRuns),
+        };
     }
+
+    /// <summary>Максимальная длина названия в строке отчёта (длиннее — «…»).</summary>
+    private const int ReportTitleMaxLength = 48;
+
+    /// <summary>
+    /// Строки итогового отчёта прогона плейлиста: опции заказа (только
+    /// выбранные предметы) + каждый прогон «элемент × артефакт» со статусом
+    /// ✅/❌ + число прогонов. Отчёт отделён разделителями — ошибки видны,
+    /// даже если вывод yt-dlp долго скроллился.
+    /// </summary>
+    private static IReadOnlyList<string> BuildRunReport(
+        DownloadOrder order,
+        List<(int Index, string Title, string Artifact, bool Ok)> runs)
+    {
+        var lines = new List<string>
+        {
+            "",
+            "====== Итоговый отчёт ======",
+            FormatOrderOptions(order),
+        };
+
+        foreach (var (index, title, artifact, ok) in runs)
+        {
+            lines.Add($"[{index}] {ShortenTitle(title)} — {artifact}: {(ok ? "✅" : "❌")}");
+        }
+
+        var failed = runs.Count(run => !run.Ok);
+        lines.Add(failed == 0
+            ? $"Прогонов: {runs.Count} — все завершились успешно."
+            : $"Прогонов: {runs.Count}, с ошибкой: {failed}.");
+        lines.Add("====== Конец отчёта ======");
+        return lines;
+    }
+
+    /// <summary>
+    /// Опции заказа для отчёта: только выбранные предметы, параметры
+    /// словами интерфейса (качество — верхняя граница, контейнер/формат —
+    /// «как есть» либо выбранный).
+    /// </summary>
+    private static string FormatOrderOptions(DownloadOrder order)
+    {
+        var parts = new List<string>();
+
+        if (order.Items.HasFlag(OrderItems.Video))
+        {
+            var quality = order.MaxHeight is { } height
+                ? $"до {height}p"
+                : "максимальное доступное";
+            var container = order.Container is { } containerFormat
+                ? $", контейнер {containerFormat.ToUpperInvariant()}"
+                : "";
+            parts.Add($"Видео — {quality}{container}");
+        }
+
+        if (order.Items.HasFlag(OrderItems.Audio))
+        {
+            var format = order.AudioFormat is { } audioFormat
+                ? audioFormat.ToUpperInvariant()
+                : "как есть";
+            parts.Add($"Аудио — {format}");
+        }
+
+        if (order.Items.HasFlag(OrderItems.Subs))
+        {
+            var kind = order.Subs switch
+            {
+                SubsKind.Auto => "автоматические",
+                SubsKind.Both => "обычные и автоматические",
+                _ => "обычные",
+            };
+            parts.Add(
+                $"Субтитры — {kind} ({order.SubLangs}), {order.SubFormat.ToUpperInvariant()}");
+        }
+
+        if (order.Items.HasFlag(OrderItems.Thumb))
+        {
+            var format = order.ThumbFormat is { } thumbFormat
+                ? thumbFormat.ToUpperInvariant()
+                : "как есть";
+            parts.Add($"Превью — {format}");
+        }
+
+        return "Опции заказа: " + string.Join("; ", parts);
+    }
+
+    /// <summary>Сокращает название для строки отчёта (длинные не растягивают лог).</summary>
+    private static string ShortenTitle(string title) =>
+        title.Length <= ReportTitleMaxLength
+            ? title
+            : title[..(ReportTitleMaxLength - 1)] + "…";
 
     /// <summary>
     /// Разбирает строки flat-вывода в элементы. Строка — поля через

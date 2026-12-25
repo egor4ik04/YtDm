@@ -29,7 +29,15 @@ public enum LinkKind
 /// Итог прогона плейлиста: сколько видео скачано и сколько пропущено
 /// (недоступные / с ошибкой). Итоговая строка: «Скачано X/N, пропущено Y».
 /// </summary>
-public sealed record PlaylistRunSummary(int Downloaded, int Skipped);
+public sealed record PlaylistRunSummary(int Downloaded, int Skipped)
+{
+    /// <summary>
+    /// Строки итогового отчёта (готовы к выводу в лог как есть): опции
+    /// заказа + каждый прогон «элемент × артефакт» со статусом ✅/❌.
+    /// Пустой список — отчёта нет (например, плейлист пуст).
+    /// </summary>
+    public IReadOnlyList<string> Report { get; init; } = [];
+}
 
 /// <summary>Один элемент плейлиста (из flat-экстракции).</summary>
 /// <param name="Index">Позиция в плейлисте (playlist_index, с 1).</param>
