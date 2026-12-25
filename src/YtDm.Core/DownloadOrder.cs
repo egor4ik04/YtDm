@@ -73,4 +73,12 @@ public sealed record DownloadOrder
     /// галочка «В папку с видео» в разделе субтитров включена по умолчанию.
     /// </summary>
     public bool SubsInVideoFolder { get; init; } = true;
+
+    /// <summary>
+    /// Браузер, из которого yt-dlp берёт куки (<c>--cookies-from-browser</c>):
+    /// имя строчными (edge/chrome/firefox/…). null — выключено (по умолчанию):
+    /// опция заказа, включается явной галочкой. Нужна для возраст-ограниченных
+    /// и приватных видео, где юзер залогинен в браузере.
+    /// </summary>
+    public string? CookiesBrowser { get; init; }
 }

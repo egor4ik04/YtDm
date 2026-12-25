@@ -127,5 +127,14 @@ public class AppSettings
     /// <summary>Индекс комбобокса «Формат субтитров» (3 — Best).</summary>
     public int LastSubFormatIndex { get; set; } = 3;
 
+    /// <summary>
+    /// Была ли включена опция «Куки из браузера» в последнем заказе
+    /// (<c>--cookies-from-browser</c>). Галочка в главном окне.
+    /// </summary>
+    public bool LastCookiesEnabled { get; set; }
+
+    /// <summary>Индекс комбобокса «Браузер» в последнем заказе (0 — Firefox).</summary>
+    public int LastCookiesBrowserIndex { get; set; }
+
     // Позже (IDEAS #10): retries — число повторов при сетевых сбоях.
 }

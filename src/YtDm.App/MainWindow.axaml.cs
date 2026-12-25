@@ -48,6 +48,13 @@ public partial class MainWindow : Window
     private static readonly string[] ThumbFormats = ["jpg", "png", "webp"];
     private static readonly string[] SubFormats = ["srt", "vtt", "ttml", "best"];
 
+    /// <summary>Значения комбобокса «Браузер» для <c>--cookies-from-browser</c>
+    /// (строчными, как их принимает yt-dlp; порядок совпадает с элементами
+    /// XAML; 0 — Firefox: по умолчанию, т.к. на Windows новые Chrome/Edge
+    /// могут не читать куки — app-bound encryption).</summary>
+    private static readonly string[] CookiesBrowsers =
+        ["firefox", "edge", "chrome", "chromium", "brave", "opera", "vivaldi", "whale", "safari"];
+
     private const int MaxOutputLines = 2000;
     private const int TrimmedOutputLines = 1000;
 
@@ -167,6 +174,11 @@ public partial class MainWindow : Window
         UpdateSections();
         UpdateStartEnabled();
     }
+
+    /// <summary>Галочка «Куки из браузера»: комбобокс браузера активен
+    /// только при включённой галочке (опция — явное согласие).</summary>
+    private void OnCookiesChanged(object? sender, RoutedEventArgs e)
+        => CookiesBox.IsEnabled = CookiesCheck.IsChecked == true;
 
     /// <summary>Галочка вкл → раздел раскрыт; выкл → раздел скрыт (не неактивный).</summary>
     private void UpdateSections()
@@ -673,6 +685,11 @@ public partial class MainWindow : Window
             SubFormat = SubFormats[SubFormatBox.SelectedIndex],
             Subs = SelectedSubsKind(),
             SubsInVideoFolder = SubsInVideoCheck.IsChecked == true,
+            // Куки из браузера (если галочка включена): комбобокс при этом
+            // всегда выбран (дефолт 0 — Firefox); null — опция выключена.
+            CookiesBrowser = CookiesCheck.IsChecked == true
+                ? CookiesBrowsers[Math.Max(0, CookiesBox.SelectedIndex)]
+                : null,
         };
     }
 
@@ -1133,6 +1150,11 @@ public partial class MainWindow : Window
         ThumbBox.SelectedIndex = ClampIndex(ThumbBox, _settings.LastThumbIndex);
         SubsKindBox.SelectedIndex = ClampIndex(SubsKindBox, _settings.LastSubsKindIndex);
         SubFormatBox.SelectedIndex = ClampIndex(SubFormatBox, _settings.LastSubFormatIndex);
+
+        // Куки: галочка (при IsChecked сработает OnCookiesChanged —
+        // комбобокс включится/выключится сам).
+        CookiesCheck.IsChecked = _settings.LastCookiesEnabled;
+        CookiesBox.SelectedIndex = ClampIndex(CookiesBox, _settings.LastCookiesBrowserIndex);
     }
 
     /// <summary>Свежее окно: все галочки сняты, значения — дефолты из XAML.</summary>
@@ -1149,6 +1171,10 @@ public partial class MainWindow : Window
         ThumbBox.SelectedIndex = 0;
         SubsKindBox.SelectedIndex = 0;
         SubFormatBox.SelectedIndex = 3; // Best
+
+        CookiesCheck.IsChecked = false;
+        CookiesBox.SelectedIndex = 0;
+        CookiesBox.IsEnabled = false;
     }
 
     /// <summary>
@@ -1171,6 +1197,8 @@ public partial class MainWindow : Window
             _settings.LastThumbIndex = ThumbBox.SelectedIndex;
             _settings.LastSubsKindIndex = SubsKindBox.SelectedIndex;
             _settings.LastSubFormatIndex = SubFormatBox.SelectedIndex;
+            _settings.LastCookiesEnabled = CookiesCheck.IsChecked == true;
+            _settings.LastCookiesBrowserIndex = CookiesBox.SelectedIndex;
         }
 
         SettingsStore.Save(_settings);
@@ -1227,6 +1255,8 @@ public partial class MainWindow : Window
         SubsCheck.IsEnabled = !running;
         SubsInVideoCheck.IsEnabled = !running && VideoCheck.IsChecked == true;
         ThumbCheck.IsEnabled = !running;
+        CookiesCheck.IsEnabled = !running;
+        CookiesBox.IsEnabled = !running && CookiesCheck.IsChecked == true;
         PlaylistPerItemCheck.IsEnabled = !running;
         PauseMinBox.IsEnabled = !running;
         PauseMaxBox.IsEnabled = !running;

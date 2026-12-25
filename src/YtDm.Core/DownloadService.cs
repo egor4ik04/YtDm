@@ -400,7 +400,8 @@ public sealed class DownloadService(AppSettings settings)
     /// <summary>
     /// Опции заказа для отчёта: только выбранные предметы, параметры
     /// словами интерфейса (качество — верхняя граница, контейнер/формат —
-    /// «как есть» либо выбранный).
+    /// «как есть» либо выбранный). Если включены «Куки из браузера» —
+    /// последняя часть «Куки — &lt;браузер&gt;» (опция всего заказа).
     /// </summary>
     private static string FormatOrderOptions(DownloadOrder order)
     {
@@ -443,6 +444,13 @@ public sealed class DownloadService(AppSettings settings)
                 ? thumbFormat.ToUpperInvariant()
                 : "как есть";
             parts.Add($"Превью — {format}");
+        }
+
+        // Куки — опция всего заказа (не предмета): перечисляется последней.
+        if (order.CookiesBrowser is { } cookiesBrowser)
+        {
+            parts.Add(
+                $"Куки — {cookiesBrowser[..1].ToUpperInvariant()}{cookiesBrowser[1..]}");
         }
 
         return "Опции заказа: " + string.Join("; ", parts);

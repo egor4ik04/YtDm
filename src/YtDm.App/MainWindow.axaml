@@ -44,6 +44,30 @@
                               IsCheckedChanged="OnOrderChanged"/>
                 </StackPanel>
 
+                <!-- Куки из браузера (возраст/приватные видео): строка под
+                     галочками «Что скачать»; комбобокс браузера активен
+                     только при включённой галочке (явное согласие — по
+                     умолчанию выкл.). -->
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <CheckBox x:Name="CookiesCheck" Content="Куки из браузера"
+                              VerticalAlignment="Center"
+                              IsCheckedChanged="OnCookiesChanged"
+                              ToolTip.Tip="Куки берутся из профиля браузера (--cookies-from-browser) — нужно для возраст-ограниченных и приватных видео, где ты залогинен в YouTube. Браузер лучше закрыть перед загрузкой (база куки может быть занята); на Windows новые Chrome и Edge могут не прочитать куки (app-bound encryption) — в этом случае используй Firefox."/>
+                    <ComboBox x:Name="CookiesBox" Width="140" VerticalAlignment="Center"
+                              IsEnabled="False" SelectedIndex="0"
+                              ToolTip.Tip="Браузер, из которого брать куки (тот, где ты залогинен в YouTube).">
+                        <ComboBoxItem Content="Firefox"/>
+                        <ComboBoxItem Content="Edge"/>
+                        <ComboBoxItem Content="Chrome"/>
+                        <ComboBoxItem Content="Chromium"/>
+                        <ComboBoxItem Content="Brave"/>
+                        <ComboBoxItem Content="Opera"/>
+                        <ComboBoxItem Content="Vivaldi"/>
+                        <ComboBoxItem Content="Whale"/>
+                        <ComboBoxItem Content="Safari"/>
+                    </ComboBox>
+                </StackPanel>
+
                 <!-- Карусель режимов: в одной ячейке — раздел плейлиста; при
                      смене режима он скользит, а карусель одновременно
                      раскрывается/сворачивается по высоте (анимация — в

@@ -142,7 +142,7 @@ public static class YtDlpArgsBuilder
         Func<string, string> templateFor,
         bool noPlaylist)
     {
-        var args = BaseArgs(noPlaylist);
+        var args = BaseArgs(order, noPlaylist);
 
         args.Add("-f");
         args.Add(VideoFormat(order.MaxHeight));
@@ -189,7 +189,7 @@ public static class YtDlpArgsBuilder
         Func<string, string> templateFor,
         bool noPlaylist)
     {
-        var args = BaseArgs(noPlaylist);
+        var args = BaseArgs(order, noPlaylist);
 
         if (order.AudioFormat is { } audioFormat)
         {
@@ -221,7 +221,7 @@ public static class YtDlpArgsBuilder
         Func<string, string> templateFor,
         bool noPlaylist)
     {
-        var args = BaseArgs(noPlaylist);
+        var args = BaseArgs(order, noPlaylist);
         args.Add("--skip-download");
         AddSubsArgs(args, order);
         args.Add("-o");
@@ -235,7 +235,7 @@ public static class YtDlpArgsBuilder
         Func<string, string> templateFor,
         bool noPlaylist)
     {
-        var args = BaseArgs(noPlaylist);
+        var args = BaseArgs(order, noPlaylist);
         args.Add("--skip-download");
         args.Add("--write-thumbnail");
         if (order.ThumbFormat is { } thumbFormat)
@@ -252,9 +252,11 @@ public static class YtDlpArgsBuilder
     /// Аргументы, общие для всех прогонов скачивания (как в старом батнике).
     /// <paramref name="noPlaylist"/> — режим «Видео»: <c>--no-playlist</c>
     /// (смешанная ссылка не тянет плейлист; для прямой ссылки на видео —
-    /// no-op).
+    /// no-op). Куки из браузера (если выбраны в заказе) — <c>--cookies-from-
+    /// browser</c>: нужны для возраст-ограниченных и приватных видео, где
+    /// юзер залогинен в браузере; флаг попадает во все прогоны обоих режимов.
     /// </summary>
-    private static List<string> BaseArgs(bool noPlaylist)
+    private static List<string> BaseArgs(DownloadOrder order, bool noPlaylist)
     {
         var args = new List<string>
         {
@@ -266,6 +268,12 @@ public static class YtDlpArgsBuilder
         if (noPlaylist)
         {
             args.Add("--no-playlist");
+        }
+
+        if (order.CookiesBrowser is { } cookiesBrowser)
+        {
+            args.Add("--cookies-from-browser");
+            args.Add(cookiesBrowser);
         }
 
         return args;
