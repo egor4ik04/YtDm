@@ -3,4 +3,7 @@
     <Project Path="src/YtDm.App/YtDm.App.csproj" />
     <Project Path="src/YtDm.Core/YtDm.Core.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/YtDm.Core.Tests/YtDm.Core.Tests.csproj" />
+  </Folder>
 </Solution>

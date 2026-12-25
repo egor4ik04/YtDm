@@ -6,4 +6,10 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- Юнит-тесты ядра: тесты обращаются к internal-методам
+         (сборщик аргументов, отчёт прогона, разбор вывода). -->
+    <InternalsVisibleTo Include="YtDm.Core.Tests" />
+  </ItemGroup>
+
 </Project>

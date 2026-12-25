@@ -373,7 +373,7 @@ public sealed class DownloadService(AppSettings settings)
     /// ✅/❌ + число прогонов. Отчёт отделён разделителями — ошибки видны,
     /// даже если вывод yt-dlp долго скроллился.
     /// </summary>
-    private static IReadOnlyList<string> BuildRunReport(
+    internal static IReadOnlyList<string> BuildRunReport(
         DownloadOrder order,
         List<(int Index, string Title, string Artifact, bool Ok)> runs)
     {
@@ -403,7 +403,7 @@ public sealed class DownloadService(AppSettings settings)
     /// «как есть» либо выбранный). Если включены «Куки из браузера» —
     /// последняя часть «Куки — &lt;браузер&gt;» (опция всего заказа).
     /// </summary>
-    private static string FormatOrderOptions(DownloadOrder order)
+    internal static string FormatOrderOptions(DownloadOrder order)
     {
         var parts = new List<string>();
 
@@ -457,7 +457,7 @@ public sealed class DownloadService(AppSettings settings)
     }
 
     /// <summary>Сокращает название для строки отчёта (длинные не растягивают лог).</summary>
-    private static string ShortenTitle(string title) =>
+    internal static string ShortenTitle(string title) =>
         title.Length <= ReportTitleMaxLength
             ? title
             : title[..(ReportTitleMaxLength - 1)] + "…";
@@ -473,7 +473,7 @@ public sealed class DownloadService(AppSettings settings)
     /// </summary>
     /// <param name="lines">Все строки stdout+stderr анализа.</param>
     /// <param name="playlistTitle">Название плейлиста из первой строки (null — нет).</param>
-    private static List<PlaylistItem> ParseFlatLines(
+    internal static List<PlaylistItem> ParseFlatLines(
         List<string> lines,
         out string? playlistTitle)
     {

@@ -179,15 +179,36 @@ yt-dlp.yt-dlp` или `sudo pacman -S yt-dlp ffmpeg`).
 ```bash
 dotnet build YtDm.slnx          # сборка решения
 dotnet run --project src/YtDm.App   # запуск GUI
+dotnet test tests/YtDm.Core.Tests/YtDm.Core.Tests.csproj   # автотесты ядра
 ```
 
 Режим разработки: yt-dlp также ищется в `tools\` рядом с корнем репозитория
 (поиск идёт вверх от каталога сборки) — удобно запускать из `bin\Debug`.
 
+## Тесты
+
+Автотесты ядра — `tests/YtDm.Core.Tests` (xUnit): пресеты аргументов
+yt-dlp (`YtDlpArgsBuilder`), разбор прогресса, настройки
+(`SettingsStore`: дефолты, round-trip, повреждённый файл), пути
+(`AppPaths`), классификатор ссылок (`LinkClassifier`), папки плейлистов
+(`PlaylistFolder`) и формат отчёта прогона. GUI не покрыт — проверка
+интерфейса ручная.
+
+Прогон локально:
+
+```bash
+dotnet test tests/YtDm.Core.Tests/YtDm.Core.Tests.csproj
+```
+
+В CI тесты запускаются на каждый push в `main` и каждый pull request
+(`.github/workflows/tests.yml`); перед сборкой релиза прогон повторяется
+(джоб `test` в `release.yml`) — при падении тестов сборки не стартуют.
+
 ## Релизы
 
 Публикуются автоматически: push тега `v*` (например `v0.1.0`) запускает
-GitHub Actions (`.github/workflows/release.yml`), который собирает `win-x64`
-и `linux-x64`, пакует через Velopack и создаёт GitHub Release
-(`ytdm-win-Setup.exe`, `ytdm.AppImage`, метаданные обновлений). Версия
-приложения = имя тега без префикса `v`.
+GitHub Actions (`.github/workflows/release.yml`), который **сначала
+прогоняет автотесты ядра** (джоб `test`; при падении тестов релиз не
+собирается), затем собирает `win-x64` и `linux-x64`, пакует через
+Velopack и создаёт GitHub Release (`ytdm-win-Setup.exe`, `ytdm.AppImage`,
+метаданные обновлений). Версия приложения = имя тега без префикса `v`.

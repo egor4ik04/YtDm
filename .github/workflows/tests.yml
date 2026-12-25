@@ -1,0 +1,41 @@
+name: Tests
+
+# Автотесты ядра YtDm.Core (xUnit, tests/YtDm.Core.Tests).
+# Запускаются на каждый push в main и на каждый pull_request в main;
+# тот же прогон — гейт перед сборкой релиза (джоб `test` в release.yml).
+# Локальный прогон:
+#   dotnet test tests/YtDm.Core.Tests/YtDm.Core.Tests.csproj
+#
+# Тесты OS-независимы (пути — через Path.Combine, невалидные символы
+# имён — из Path.GetInvalidFileNameChars()), поэтому реннер — ubuntu.
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    name: Тесты ядра
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Test
+        run: dotnet test tests/YtDm.Core.Tests/YtDm.Core.Tests.csproj -v minimal

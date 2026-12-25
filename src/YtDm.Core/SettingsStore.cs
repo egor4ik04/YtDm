@@ -7,16 +7,21 @@ public static class SettingsStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
-    private static string FilePath => Path.Combine(AppPaths.DataDirectory, "settings.json");
+    private const string SettingsFileName = "settings.json";
 
     /// <summary>Загружает настройки; при отсутствии/ошибке — дефолтные.</summary>
-    public static AppSettings Load()
+    /// <param name="dataDirectory">
+    /// Каталог данных; по умолчанию — путь юзера (<see cref="AppPaths.DataDirectory"/>).
+    /// Параметр нужен автотестам (изолированный временный каталог).
+    /// </param>
+    public static AppSettings Load(string? dataDirectory = null)
     {
+        var path = Path.Combine(dataDirectory ?? AppPaths.DataDirectory, SettingsFileName);
         try
         {
-            if (File.Exists(FilePath))
+            if (File.Exists(path))
             {
-                var settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath));
+                var settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path));
                 if (settings is not null)
                 {
                     return settings;
@@ -32,9 +37,15 @@ public static class SettingsStore
     }
 
     /// <summary>Сохраняет настройки (создаёт каталог данных при необходимости).</summary>
-    public static void Save(AppSettings settings)
+    /// <param name="dataDirectory">
+    /// Каталог данных; по умолчанию — путь юзера (<see cref="AppPaths.DataDirectory"/>).
+    /// </param>
+    public static void Save(AppSettings settings, string? dataDirectory = null)
     {
-        Directory.CreateDirectory(AppPaths.DataDirectory);
-        File.WriteAllText(FilePath, JsonSerializer.Serialize(settings, JsonOptions));
+        var directory = dataDirectory ?? AppPaths.DataDirectory;
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(
+            Path.Combine(directory, SettingsFileName),
+            JsonSerializer.Serialize(settings, JsonOptions));
     }
 }

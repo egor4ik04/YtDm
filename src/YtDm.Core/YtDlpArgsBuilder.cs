@@ -261,7 +261,7 @@ public static class YtDlpArgsBuilder
         var args = new List<string>
         {
             "--newline",
-            // Безопасные для Windows имена файлов (IDEAS #9): недопустимые
+            // Безопасные для Windows имена файлов: недопустимые
             // символы (например, «:» из названия видео) заменяются на «_».
             "--windows-filenames",
         };

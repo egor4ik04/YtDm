@@ -96,7 +96,14 @@ public static class PlaylistFolder
     {
         var invalid = Path.GetInvalidFileNameChars();
         var chars = name.Select(c => invalid.Contains(c) || char.IsControl(c) ? '_' : c).ToArray();
-        var sanitized = new string(chars).Trim().TrimEnd('.');
+        // Пробелы и точки на концах режем вперемешку («имя. .» → «имя»):
+        // иначе после TrimEnd('.') остаётся хвостовой пробел — в Windows
+        // такое имя папки недопустимо.
+        var sanitized = new string(chars).Trim();
+        while (sanitized.Length > 0 && (sanitized[^1] == '.' || char.IsWhiteSpace(sanitized[^1])))
+        {
+            sanitized = sanitized[..^1];
+        }
         return sanitized.Length > 0 ? sanitized : null;
     }
 }

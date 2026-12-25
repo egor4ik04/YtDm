@@ -9,6 +9,10 @@ name: Release
 #
 # Версия vpk (ниже) должна совпадать с версией пакета Velopack
 # в src/YtDm.App/YtDm.App.csproj.
+#
+# Перед сборками — гейт автотестов ядра (джоб `test`, тот же прогон,
+# что и в .github/workflows/tests.yml): при падении тестов релиз
+# не собирается.
 
 on:
   push:
@@ -23,8 +27,26 @@ defaults:
     shell: bash
 
 jobs:
+  test:
+    name: Тесты (гейт перед сборкой)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      # Тот же прогон, что и в tests.yml (push/PR в main): релиз
+      # собирается только с зелёными тестами ядра.
+      - name: Test
+        run: dotnet test tests/YtDm.Core.Tests/YtDm.Core.Tests.csproj -v minimal
+
   build-windows:
     name: Сборка Windows (win-x64)
+    needs: test
     runs-on: windows-latest
     steps:
       - name: Checkout
